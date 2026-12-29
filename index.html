@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + '137ee366')) {
-          sessionStorage.setItem('sw-clean-' + '137ee366', '1');
+        if (!sessionStorage.getItem('sw-clean-' + 'dcd59c00')) {
+          sessionStorage.setItem('sw-clean-' + 'dcd59c00', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">137ee366</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">dcd59c00</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -16675,10 +16675,14 @@ function parseLine(line, i) {
     if (amountAt >= 0 && k > amountAt) { unknown.push(w); continue; }
     nameWords.push(w);
   }
-  out.name = nameWords.join(' ').replace(/\s+/g, ' ').trim();
-  out.unknown = unknown;
-  // اسمين ورا بعض من غير فاصل = سطر محتاج توضيح، مش طالب اسمه مركّب.
-  if (nameWords.length > 1) out.unknown = out.unknown.concat(nameWords.slice(1));
+  // الاسم المركّب («عبد الرحمن» · «محمد عبد الرحمن» · «أم كلثوم» · «عبد الله») اسم واحد كامل.
+  // القاعدة نفسها اللي في سطر الحصة المجرّد — مفيش قاعدتين.
+  const nameRun = (typeof window.__rafiqNameRun === 'function')
+    ? window.__rafiqNameRun(nameWords)
+    : { name: nameWords.join(' '), extra: [] };
+  out.name = String(nameRun.name || '').replace(/\s+/g, ' ').trim();
+  out.unknownName = nameRun.extra || [];
+  out.unknown = unknown.concat(nameRun.extra || []);
   // كلمة الدفع تعلو على أي كلمة تانية: «زكاة مدفوعة» = مدفوعة، مش توضيح.
   if (out.payment && out.payment.status === 'paid') out.unknown = [];
   return out;
@@ -16719,6 +16723,23 @@ function splitRecords(line) {
     if (!starts.length && prevTok && before.trim() === prevTok[1] &&
         !GLUE_TOKENS.has(unfold(prevTok[1])) && !isStatusToken(unfold(prevTok[1]))) {
       start = 0;
+    }
+    // اسم مركّب («عبد الرحمن 400» · «محمد عبد الرحمن 400»): الاسم بيبدأ من الرابط، مش من آخره.
+    {
+      const pw = before ? before.split(/\s+/).filter(Boolean) : [];
+      const linkWord = (typeof window.__rafiqNameLink === 'object' && window.__rafiqNameLink) ? window.__rafiqNameLink : null;
+      if (linkWord && pw.length && start > 0) {
+        let back = 0;
+        if (linkWord.test(unfold(pw[pw.length - 1]))) {
+          back = 1;
+          if (pw.length - 2 === 0 && !GLUE_TOKENS.has(unfold(pw[0])) && !isStatusToken(unfold(pw[0]))) back = 2;
+        }
+        if (back) {
+          const suffix = pw.slice(pw.length - back).join(' ');
+          const at = before.lastIndexOf(suffix);
+          if (at >= 0) start = at;
+        }
+      }
     }
     starts.push({ start });
   }
@@ -16834,6 +16855,26 @@ async function run(text) {
   }
   /* السطر الغامض مايتحسبش في أي رقم، ويتسمّى في التقرير، والباقي ينفّذ.
      مفيش سؤال مالوش إجابة، ومفيش سكوت على سطر، ومفيش خصم على قراءة مخمّنة. */
+  // سطر فيه مبلغ وتاريخ: يا اسمه ناقص (سؤال عن الاسم)، يا فيه اسمين ورا بعض (سؤال واحد/اتنين).
+  // القاعدة نفسها اللي في سطر الحصة المجرّد — مفيش سطر بيتحسب بالتقريب ولا بيختفي.
+  for (let k = 0; k < rows.length; k += 1) {
+    const pk = preParse[k] || parseLine(rows[k], 0);
+    if (pk.amount === null || !pk.date) continue;
+    if (!pk.name) {
+      return {
+        module: meta.module, input,
+        ask: 'اسم الطالب إيه؟ المبلغ ' + String(pk.amount) + ' والتاريخ ' + pk.date + ' — محتاج الاسم عشان أسجّل الحصة.',
+        options: ['(اسم الطالب) ' + String(pk.amount) + ' ' + pk.date],
+      };
+    }
+    if (pk.unknownName && pk.unknownName.length) {
+      return {
+        module: meta.module, input,
+        ask: 'السطر «' + rows[k] + '» فيه اسمين ورا بعض — ده طالب واحد اسمه مركّب ولا طالبين؟ اكتب اسم واحد في السطر، أو سطر لكل طالب، وأنا أسجّل.',
+        options: ['اسم واحد مركّب', 'سطر لكل طالب'],
+      };
+    }
+  }
   const unclearLines = [];
   const keptRows = [];
   rows.forEach((l, k) => {
@@ -16866,7 +16907,9 @@ async function run(text) {
     const problems = [];
     if (!p.name) { unclearLines.push({ line, word: line.trim() }); return; }
     if (!p.name) problems.push('مفيش اسم');
-    if (p.amount === null) problems.push('مفيش مبلغ');
+    if (p.amount === null) problems.push(p.payment && p.payment.amount != null
+      ? ('مبلغ الحصة ناقص — الدفعة ' + p.payment.amount + ' موجودة، بس مبلغ الحصة نفسه مش مكتوب')
+      : 'مفيش مبلغ');
     if (!p.date) problems.push('مفيش تاريخ (والموديول بيرفض حصة غير مدفوعة بلا تاريخ)');
     // المبلغ بالسالب ما يتقلبش موجب بالسكوت، والمبلغ صفر مش حصة مستحقة.
     if (/(?:^|\s)-\s*\d/.test(line)) problems.push('المبلغ بالسالب — اكتبه بالموجب (أو اكتب «خصم» لو ده مرتجع)');
@@ -17016,7 +17059,7 @@ async function run(text) {
     ok: true,
     module: meta.module,
     input,
-    summary: unpaidSummary(t, pending, partial, ar, money),
+    summary: unpaidSummary(t, pending, partial, ar, money) + (unclearLines.length ? ' ' + unclearText : ''),
     export: {
       filename: 'unpaid-' + today,
       title: 'الحصص غير المدفوعة',
@@ -22977,6 +23020,7 @@ function freeLoad() {
     if (o && typeof o === 'object') {
       o.expenses = Array.isArray(o.expenses) ? o.expenses : [];
       o.prices = o.prices && typeof o.prices === 'object' ? o.prices : {};
+      o.unpaidRows = Array.isArray(o.unpaidRows) ? o.unpaidRows : [];
       return o;
     }
   } catch (e) { /* التخزين مش متاح — الحالة بتفضل في الجلسة */ }
@@ -23151,7 +23195,7 @@ function intentExpenseSummary() {
         null, 'تقرير المصاريف: مفيش بيانات مسجلة.');
       return true;
     }
-    freeReply('إجمالي المصاريف: ' + led.text + '.',
+    freeReply('المصاريف اللي انت كتبتها: ' + led.text + '.',
       'مفيش ميزانية مسجلة، فمفيش «فاضل» — ده إجمالي المصاريف اللي انت كتبتها.',
       'تقرير المصاريف: ' + led.text + '.');
     return true;
@@ -23184,7 +23228,15 @@ async function runIntentPart(part, raw) {
       question('الطلب ده عن الحضور/الحصص، مش عن المصاريف. ابعتلي سطر لكل طالب: (الاسم) (حاضر/غايب) والتاريخ، وأنا أحسب النسبة.', null);
       return true;
     }
-    return intentExpenseLog(part);
+    if (part.params && Array.isArray(part.params.items) && part.params.items.length) return intentExpenseLog(part);
+    const nrmR = freeDigits(String(raw || '')).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+    const mE = nrmR.match(/(?:صرفت|صرف|دفعت|دفع|اشتريت)\s+(?:مبلغ\s+)?(\d+(?:[.,]\d+)?)\s*(?:جنيه|ريال|دولار|درهم|دينار)?\s*(?:علي|على|ع|ف|في|عشان|ل)?\s*(.*)$/);
+    if (mE) {
+      const amtE = freeNum(mE[1]);
+      const whatE = String(mE[2] || '').trim() || 'مصروف';
+      if (amtE > 0) return intentExpenseLog({ params: { items: [{ amount: amtE, category: whatE }] } });
+    }
+    return false;
   }
   if (capability === 'expense_summary' || capability === 'budget_status') return intentExpenseSummary();
   if (capability === 'product_facts') return intentProductFacts(part, raw);
@@ -23215,6 +23267,11 @@ async function runIntentPart(part, raw) {
     const wantsGuess = /تخمين|خمن|احزر|حزر|رقم/.test(String(raw || ''));
     if (wantsGuess && (!kind || kind === 'guess_number')) { freeGameCard(null); return true; }
     return false; // أي لعبة تانية: قدرة الألعاب القديمة
+  }
+  if (capability === 'percent') {
+    const capP = capByCapability('percent');
+    if (capP) { await runFallback(capP, raw, raw, 'المطابق: نسبة'); return true; }
+    return false;
   }
   const mapped = INTENT_CAP[capability];
   if (mapped) {
@@ -23263,10 +23320,191 @@ async function intentRoute(t) {
     const capA = capByCapability('attendance-report');
     if (capA) { await runFallback(capA, t, t, 'طلب حضور — قدرة الحضور.'); return true; }
   }
-  // «سلمى دفعت ٣٥٠ ومدفعتش»: اسم + مبلغ + دفع = حصة، مش مصروف.
+  // رقم + تاريخ بلا اسم: سؤال عن الاسم — مفيش طالب اسمه «٤٠٠».
+  if (/^\s*\d+(?:[.,]\d+)?\s+\d{4}-\d{1,2}-\d{1,2}\s*$/.test(String(t || '').trim())) {
+    const mt0 = String(t).trim().match(/^(\d+(?:[.,]\d+)?)\s+(\d{4}-\d{1,2}-\d{1,2})$/);
+    question('اسم الطالب إيه؟ المبلغ ' + freeAr(freeNum(mt0[1])) + ' والتاريخ ' + mt0[2] + ' — محتاج الاسم عشان أسجّل الحصة.', null);
+    return true;
+  }
+  // سطر حصة مجرّد: اسم + مبلغ (+ تاريخ اختياري) → مسار الحصص، مش المصاريف.
+  // الاسم المركّب باسمه الكامل، وكل سطر بيتسجل — مفيش سطر بيختفي في السكوت.
+  {
+    const tW0 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const capU2 = capByCapability('unpaid-sessions');
+    const parsed0 = capU2 ? sessLineRows(tW0, new Date().toISOString().slice(0, 10)) : null;
+    if (parsed0 && parsed0.ask) {
+      question('السطر «' + parsed0.ask.line + '» فيه اسمين ورا بعض — ده طالب واحد اسمه مركّب ولا طالبين؟ اكتب اسم واحد في السطر، أو سطر لكل طالب، وأنا أسجّل.', null);
+      return true;
+    }
+    if (parsed0 && parsed0.rows && parsed0.rows.length) {
+      const rowsP = parsed0.rows;
+      const badDate = rowsP.find((nr) => {
+        if (!nr.hasDate) return false;
+        const [yy, mm, dd] = nr.date.split('-').map(Number);
+        if (mm < 1 || mm > 12 || dd < 1) return true;
+        return dd > new Date(yy, mm, 0).getDate();
+      });
+      if (badDate) {
+        freeReply('التاريخ ' + badDate.date + ' مش موجود في التقويم — مش هسجّل حصة بتاريخ غلط. صحّح التاريخ وأنا أسجّلها.',
+          'مثال صحيح: 2027-03-01', 'رفض: تاريخ مستحيل ' + badDate.date + '.');
+        return true;
+      }
+      // نفس الاسم ونفس اليوم بمبلغين مختلفين جوّه الرسالة نفسها: سؤال برضه.
+      for (let a1 = 0; a1 < rowsP.length; a1 += 1) {
+        for (let b1 = a1 + 1; b1 < rowsP.length; b1 += 1) {
+          const x1 = rowsP[a1], y1 = rowsP[b1];
+          if (nrmName0(x1.name) === nrmName0(y1.name) && x1.date === y1.date && x1.amount !== y1.amount) {
+            question('في مبلغين مختلفين لـ' + x1.name + ' في نفس اليوم (' + x1.date + '): ' + x1.amount.toFixed(2) + ' و' + y1.amount.toFixed(2) + '. أنهي واحد الصح؟ مش هجمعهم.', null);
+            return true;
+          }
+        }
+      }
+      // نفس الاسم ونفس اليوم بمبلغين مختلفين في السجل: سؤال، مش جمع.
+      for (const nr of rowsP) {
+        const clash = (Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows : [])
+          .map((x) => { const q = String(x).match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s+(\d{4}-\d{1,2}-\d{1,2})/); return q ? { name: q[1].trim(), amount: Number(String(q[2]).replace(/,/g, '')), date: q[3] } : null; })
+          .filter(Boolean)
+          .find((q) => nrmName0(q.name) === nrmName0(nr.name) && q.date === nr.date && q.amount !== nr.amount);
+        if (clash) {
+          question('في مبلغين مختلفين لـ' + nr.name + ' في نفس اليوم (' + nr.date + '): ' + clash.amount.toFixed(2) + ' و' + nr.amount.toFixed(2) + '. أنهي واحد الصح؟ مش هجمعهم.', null);
+          return true;
+        }
+      }
+      for (const nr of rowsP) {
+        const tail0 = nr.status === 'مدفوعة'
+          ? (nr.paid && nr.paid !== nr.amount ? ' مدفوع ' + nr.paid : ' مدفوعة')
+          : (nr.status === 'معلقة' ? ' معلقة' : (nr.status === 'معفاة' ? ' معفاة' : ''));
+        sessAppend(nr.name + ' ' + nr.amount + ' ' + nr.date + tail0);
+      }
+      const rec = rowsP.map((nr) => nr.name + ' ' + freeAr(nr.amount) + ' · ' + nr.date
+        + (nr.hasDate ? '' : ' (النهاردة — مفيش تاريخ مكتوب)')
+        + (nr.status && nr.status !== 'غير مدفوعة' ? ' · ' + nr.status : '')).join(' — ');
+      freeReply('سجّلت ' + (rowsP.length === 1 ? 'حصة واحدة' : rowsP.length === 2 ? 'حصتين' : toAr(rowsP.length) + ' حصص') + ': ' + rec + '. التقرير: ' + sessReportText(freeState.unpaidRows) + '.',
+        'كل سطر بتكتبه بيتضاف للسجل — مفيش سطر بيمسح اللي قبله.',
+        'سطور حصص اتضافت: ' + rec);
+      return true;
+    }
+  }
+  // «حصص غير مدفوعة» + سطور: السطور بتتضاف على السجل زي السطور الحرة بالظبط،
+  // والتقرير بيحسب السجل كله — مفيش بلوك بيمسح اللي قبله.
+  {
+    const tW1 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const capU4 = capByCapability('unpaid-sessions');
+    if (capU4 && /^\s*(?:حصص|تقرير|كشف|غير\s*مدفوع|مستحقات|متأخرات|عايز\s*(?:تقرير|كشف))/.test(tW1)) {
+      const today1 = new Date().toISOString().slice(0, 10);
+      const blk = sessBlockRows(tW1, today1);
+      if (blk && blk.ask) {
+        question('السطر «' + blk.ask.line + '» فيه اسمين ورا بعض — ده طالب واحد اسمه مركّب ولا طالبين؟ اكتب اسم واحد في السطر، أو سطر لكل طالب، وأنا أسجّل.', null);
+        return true;
+      }
+      const fresh1 = (blk && blk.rows) ? blk.rows : [];
+      if (fresh1.length) {
+        const badD = fresh1.find((r) => {
+          if (!r.hasDate) return false;
+          const [yy, mm, dd] = r.date.split('-').map(Number);
+          if (mm < 1 || mm > 12 || dd < 1) return true;
+          return dd > new Date(yy, mm, 0).getDate();
+        });
+        if (badD) {
+          freeReply('التاريخ ' + badD.date + ' مش موجود في التقويم — مش هسجّل حصة بتاريخ غلط. صحّح التاريخ وأنا أسجّلها.',
+            'مثال صحيح: 2027-03-01', 'رفض: تاريخ مستحيل ' + badD.date + '.');
+          return true;
+        }
+        const old1 = (Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows : [])
+          .map((x) => { const q = String(x).match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s+(\d{4}-\d{1,2}-\d{1,2})/); return q ? { name: q[1].trim(), amount: Number(String(q[2]).replace(/,/g, '')), date: q[3] } : null; })
+          .filter(Boolean);
+        const all1 = old1.concat(fresh1.map((r) => ({ name: r.name, amount: r.amount, date: r.date })));
+        for (let a1 = 0; a1 < all1.length; a1 += 1) {
+          for (let b1 = a1 + 1; b1 < all1.length; b1 += 1) {
+            const x1 = all1[a1], y1 = all1[b1];
+            if (nrmName0(x1.name) === nrmName0(y1.name) && x1.date === y1.date && x1.amount !== y1.amount) {
+              question('في مبلغين مختلفين لـ' + x1.name + ' في نفس اليوم (' + x1.date + '): ' + x1.amount.toFixed(2) + ' و' + y1.amount.toFixed(2) + '. أنهي واحد الصح؟ مش هجمعهم.', null);
+              return true;
+            }
+          }
+        }
+        for (const r of fresh1) {
+          const tail1 = r.status === 'مدفوعة'
+            ? (r.paid && r.paid !== r.amount ? ' مدفوع ' + r.paid : ' مدفوعة')
+            : (r.status === 'معلقة' ? ' معلقة' : (r.status === 'معفاة' ? ' معفاة' : ''));
+          sessAppend(r.name + ' ' + r.amount + ' ' + r.date + tail1);
+        }
+      }
+      const ledger1 = Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows.slice() : [];
+      if (ledger1.length) {
+        await runFallback(capU4, ledger1.join('\n'), t, 'التقرير من السجل كله — السطور بتتضاف عليه، ومفيش سطر بيمسح اللي قبله.');
+        return true;
+      }
+    }
+  }
+  // دفعة صفر أو دفعة لأكتر من طالب: سبب الرفض لازم يكون صح.
+  if (/(?:دفعت|دفع|سددت)\s*[٠0](?:\s|$|[.,])/.test(nrmT)) {
+    freeReply('الدفعة صفر — مش هسجّلها كدفعة. اكتب المبلغ اللي اتدفع فعلاً.',
+      null, 'رفض: دفعة صفر.');
+    return true;
+  }
+  if (/(?:دفعوا|دفعتوا|دفعو)\s/.test(nrmT) || /^\s*[\u0621-\u064A]+\s+و\s*[\u0621-\u064A]+\s+دفعوا/.test(nrmT)) {
+    freeReply('دفعة واحدة لأكتر من طالب — حدد الطالب: «(الاسم) دفعت (المبلغ)». مش هقسّم الدفعة على مزاجي.',
+      null, 'رفض: دفعة لأكتر من طالب.');
+    return true;
+  }
+  // «سلمى دفعت ٣٥٠ خلاص»: دفعة على حصة موجودة — تتطبق على السجل، مش سطر جديد.
+  if (/(?:دفعت|دفع|سددت)/.test(nrmT) && /^\s*[\u0621-\u064A][\u0621-\u064A\s]{1,24}(?:دفعت|دفع|سددت)/.test(nrmT)) {
+    const capP = capByCapability('unpaid-sessions');
+    if (capP) {
+      const mPay = nrmT.match(/^\s*([\u0621-\u064A][\u0621-\u064A\s]{1,24}?)\s*(?:دفعت|دفع|سددت)\s*(\d+(?:[.,]\d+)?)/);
+      const who = mPay ? mPay[1].trim() : '';
+      const amt = mPay ? freeNum(mPay[2]) : null;
+      const rows0 = Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows.slice() : [];
+      const nrmName = (x) => String(x).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+      const idx = who && amt ? rows0.findIndex((r) => nrmName(r).indexOf(nrmName(who)) === 0) : -1;
+      if (idx >= 0) {
+        // نفس القدرة، نفس السطور، والدفعة متضافه على سطر صاحبها — مش سطر جديد.
+        let rowP = String(rows0[idx]).trim();
+        const mPrev = rowP.match(/مدفوع\s*(\d+(?:[.,]\d+)?)/);
+        const paidBefore = mPrev ? Number(String(mPrev[1]).replace(/,/g, '')) : 0;
+        const paidTotal = paidBefore + amt;
+        const amtRow = (rowP.match(/(\d+(?:[.,]\d+)?)/) || [])[0];
+        const due = amtRow ? Number(String(amtRow).replace(/,/g, '')) : null;
+        rowP = mPrev ? rowP.replace(/مدفوع\s*\d+(?:[.,]\d+)?/, 'مدفوع ' + paidTotal) : (rowP + ' مدفوع ' + amt);
+        if (due !== null && paidTotal > due) {
+          freeReply('الدفعة أكبر من المتبقي: ' + who + ' عليه ' + freeAr(due) + ' ودفع ' + freeAr(paidTotal) + ' — زيادة ' + freeAr(paidTotal - due) + '. مش هسجّل زيادة بصمت.',
+            'لو الزيادة مقصودة اكتبها صريحة: «زيادة ' + freeAr(paidTotal - due) + '».',
+            'دفعة أكبر من المتبقي: ' + who + '.');
+          return true;
+        }
+        rows0[idx] = rowP;
+        // تقرير محلي من نفس السطور اللي المستخدم كتبها — مفيش رقم من عندي.
+        freeState.unpaidRows = rows0;
+        freeSave();
+        freeReply('التقرير جاهز: ' + sessReportText(rows0) + '.',
+          'الحساب من السطور اللي انت كتبتها: ' + who + ' دفعت ' + freeAr(amt) + '.',
+          'تقرير الحصص بعد الدفعة: ' + sessReportText(rows0) + '.');
+        return true;
+      }
+      if (who && amt) {
+        freeReply('مفيش حصة مسجلة لـ' + who + ' في التقرير الحالي — ابعت سطره الأول (الاسم + المبلغ + التاريخ) وأنا أطبّق الدفعة.',
+          'مش هسجّل دفعة على حصة مش موجودة.', 'دفعة بلا حصة مطابقة: ' + who + '.');
+        return true;
+      }
+      const outP = await continueOn(capP, t);
+      if (outP && (outP.ok || outP.ask)) { deliver(capP, outP, t, 'نفس القدرة: ' + capP.title + '.'); return true; }
+    }
+  }
   if (/(?:دفعت|دفع|سددت|مدفعتش|مدفعت|دفعوا)/.test(nrmT) && /^\s*[\u0621-\u064A][\u0621-\u064A\s]{1,24}(?:دفعت|دفع|سددت)/.test(nrmT)) {
     const capU = capByCapability('unpaid-sessions');
-    if (capU) { await runFallback(capU, t, t, 'دفعة على حصة — قدرة الحصص.'); return true; }
+    // مسار الفلوس بيقرا الأرقام اللاتينية بس — بنمرر نسخة مطبّعة الأرقام.
+    const tW = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    if (capU) { await runFallback(capU, tW, tW, 'دفعة على حصة — قدرة الحصص.'); return true; }
+  }
+  // ── «فاضل كام» على الحصص: من السجل المحلي
+  if (Array.isArray(freeState.unpaidRows) && freeState.unpaidRows.length
+      && !/حص[هة]\s*(?:ل|لـ)\s*[\u0621-\u064A]/.test(nrmT)
+      && /(?:فاضل|باقي|متبقي|كام\s*حص)|حصص\s*غير\s*مدفوع/.test(nrmT)) {
+    freeReply('التقرير جاهز: ' + sessReportText(freeState.unpaidRows) + '.',
+      'من السطور اللي انت كتبتها — مفيش رقم من عندي.',
+      'تقرير الحصص: ' + sessReportText(freeState.unpaidRows) + '.');
+    return true;
   }
   // ── السجل: ميزانية / فاضل / حصص طالب — من ledger.js
   if (typeof window.rafiqLedger === 'object' && window.rafiqLedger) {
@@ -23287,6 +23525,16 @@ async function intentRoute(t) {
     const sessFirst = nrmT.match(/فاضل\s*كام\s*حص[هة]\s*(?:ل|لـ)?\s*([\u0621-\u064A]{2,15})/);
     if (sessFirst) {
       const who0 = sessFirst[1].trim();
+      // حصص الطالب ده بس من سجل الحصص (مش التقرير كله).
+      if (Array.isArray(freeState.unpaidRows) && freeState.unpaidRows.length) {
+        const mine = freeState.unpaidRows.filter((r) => nrmName0(String(r).split(/\s+/).slice(0, -2).join(' ')) === nrmName0(who0) || nrmName0(String(r)).indexOf(nrmName0(who0) + ' ') === 0);
+        if (mine.length) {
+          freeReply(who0 + ': ' + sessReportText(mine) + '.', 'حصص ' + who0 + ' بس من السجل.', 'حصص ' + who0 + ': ' + sessReportText(mine) + '.');
+          return true;
+        }
+        freeReply('مفيش حصص مسجلة لـ' + who0 + ' في سجل الحصص.', null, 'مفيش حصص لـ' + who0 + '.');
+        return true;
+      }
       try {
         const rep0 = L.report('session', { name: who0 });
         freeReply(rep0.empty ? ('مفيش حصص مسجلة لـ' + who0 + ' لسه — اكتب حصصه (الاسم والحالة) وأنا أعدّ.') : (who0 + ': ' + rep0.text + '.'),
@@ -23313,6 +23561,83 @@ async function intentRoute(t) {
       } catch (e) { /* نكمّل */ }
     }
   }
+  // ── «سجل حصة مريم ٤٠٠» → سطر حصة
+  {
+    const mS0 = nrmT.match(/^\s*سجل\s*حص[هة]\s+([\u0621-\u064A][\u0621-\u064A\s]{1,20}?)\s+(\d+(?:[.,]\d+)?)/);
+    if (mS0) {
+      const d0 = new Date().toISOString().slice(0, 10);
+      sessAppend(mS0[1].trim() + ' ' + mS0[2] + ' ' + d0);
+      let extra4 = '';
+      if (/حضر|حضرت|غاب|غابت|غايب/.test(nrmT)) {
+        const st4 = /غاب|غابت|غايب/.test(nrmT) ? 'غائب' : 'حاضر';
+        try {
+          if (typeof window.rafiqLedger === 'object' && window.rafiqLedger) window.rafiqLedger.record('session', { name: mS0[1].trim(), status: st4 });
+        } catch (e) { /* ignore */ }
+        extra4 = ' وسجّلت حضور: ' + mS0[1].trim() + ' ' + st4 + '.';
+      }
+      freeReply('سجّلت حصة: ' + mS0[1].trim() + ' ' + freeAr(freeNum(mS0[2])) + ' بتاريخ ' + d0 + '.' + extra4 + ' التقرير: ' + sessReportText(freeState.unpaidRows) + '.',
+        null, 'حصة اتسجلت من أمر «سجل حصة».');
+      return true;
+    }
+  }
+  // ── سطر/سطور حالة طلاب: «مريم حاضرة وأحمد غايب» → سطرين، والتقرير من السجل
+  if (typeof window.rafiqLedger === 'object' && window.rafiqLedger) {
+    const L = window.rafiqLedger;
+    const norm2 = (x) => String(x || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+    const statusOf = (w) => {
+      if (/^(?:حاضر|حاضره|حضر|حضرت|موجود|موجوده)$/.test(w)) return 'حاضر';
+      if (/^(?:غايب|غايبه|غائب|غائبه|غابت|غاب)$/.test(w)) return 'غائب';
+      if (/^(?:متاخر|متاخره|بعذر)$/.test(w)) return 'حاضر';
+      return null;
+    };
+    const body = norm2(t);
+    const hits = [];
+    const reS = /(?:^|[\s،,و])((?:الطالب\s*اللي\s*اسمه\s*)?[\u0621-\u064A][\u0621-\u064A\s0-9]{0,24}?)\s+(حاضر|حاضره|حضر|حضرت|موجود|موجوده|غايب|غايبه|غائب|غائبه|غابت|غاب|متاخر|متاخره|بعذر)(?=\s|$|[،,])/g;
+    let mS;
+    while ((mS = reS.exec(body)) !== null) {
+      let nm = mS[1].replace(/^\s*(?:و|،|,)\s*/, '').replace(/^الطالب\s*اللي\s*اسمه\s*/, '').trim();
+      const wds = nm.split(/\s+/);
+      let cutAt = -1;
+      wds.forEach((w, wi) => { if (/^(?:صرفت|دفعت|دفع|اشتريت|شريت)$/.test(w)) cutAt = wi; });
+      if (cutAt >= 0) nm = wds.slice(cutAt + 1).join(' ');
+      nm = nm.replace(/[0-9٠-٩]/g, ' ').replace(/^\s*(?:و|،|,)\s*/, '').replace(/\s+/g, ' ').trim();
+      if (!nm || nm.length > 24) continue;
+      const st = statusOf(mS[2]);
+      if (!st) continue;
+      hits.push({ name: nm, status: st, word: mS[2] });
+    }
+    if (hits.length) {
+      freeState.sessionKeys = freeState.sessionKeys || {};
+      const today = new Date().toISOString().slice(0, 10);
+      const added = [];
+      const dup = [];
+      for (const h of hits) {
+        const key = h.name + '|' + h.status + '|' + today;
+        if (freeState.sessionKeys[key]) { dup.push(h.name); continue; }
+        freeState.sessionKeys[key] = true;
+        try { L.record('session', { name: h.name, status: h.status }); } catch (e) { /* ignore */ }
+        added.push(h.name + ' ' + h.status);
+      }
+      freeSave();
+      const rep = (() => { try { return L.report('session'); } catch (e) { return null; } })();
+      let txt = added.length ? ('سجّلت: ' + added.join(' · ') + '.') : 'مفيش حاجة جديدة تتسجل.';
+      if (dup.length) txt += ' (مسجّل قبل كده النهاردة: ' + dup.join(' · ') + ')';
+      if (rep && rep.text) txt += ' ' + rep.text + '.';
+      const mE2 = body.match(/(?:صرفت|دفعت)\s+(?:مبلغ\s+)?(\d+(?:[.,]\d+)?)\s*(?:جنيه|ريال|دولار)?\s*(?:علي|على|ع|ف|في|عشان|ل)?\s*(.*)$/);
+      if (mE2 && freeNum(mE2[1]) > 0) {
+        const amt2 = freeNum(mE2[1]);
+        let what2 = String(mE2[2] || '').trim() || 'مصروف';
+        what2 = what2.replace(/\s*(?:و|،)?\s*[\u0621-\u064A]+\s+(?:حاضر[هة]?|غايب[هة]?|غائب[هة]?)\s*$/, '').trim() || 'مصروف';
+        try {
+          L.record('expense', { amount: amt2, note: what2 });
+          const re2 = L.report('expense');
+          txt += ' وسجّلت مصروف ' + freeAr(amt2) + ' على ' + what2 + '. ' + (re2 ? re2.text + '.' : '');
+        } catch (e) { /* ignore */ }
+      }
+      freeReply(txt, 'التقرير من السجل، مفيش رقم من عندي.', 'سجل الحصص: ' + added.join(' · '));
+      return true;
+    }
+  }
   if (typeof window.rafiqMatchIntent !== 'function') return false;
   // «قسم بالله» / «قسم القرآن»: حلف صريح — يروح للباب الشرعي على طول، ومش قسم موقع.
   if (/(?:^|\s)قسم\s*(?:بالله|بالقرآن|بالقران|القرآن|باليوم)|(?:^|\s)حلفت\s*(?:بالله|بالقرآن)/.test(t)) {
@@ -23325,7 +23650,10 @@ async function intentRoute(t) {
   const sigPrice = /دولار|يورو|ذهب|دهب|سعر\s*الصرف/.test(t);
   const sigClock = /الساعة|كام\s*الساعة|الوقت\s*دلوقتي|الساعه/.test(t);
   const sigPrayer = /مواقيت|مواقيت\s*الصلاة|وقت\s*الصلاة/.test(t);
-  const multi = (sigPrice ? 1 : 0) + (sigClock ? 1 : 0) + (sigPrayer ? 1 : 0);
+  const sigPct = /٪|%|في\s*المي[هة]/.test(t);
+  const sigCountry = /بكام\s*(?:اشتراك\s*(?:في\s*)?)?(?:السعودية|السعوديه|مصر|الإمارات|الامارات)/.test(t);
+  const sigExp = /(?:^|\s)صرفت|(?:^|\s)دفعت\s*\d/.test(t);
+  const multi = (sigPrice ? 1 : 0) + (sigClock ? 1 : 0) + (sigPrayer ? 1 : 0) + (sigPct ? 1 : 0) + (sigExp ? 1 : 0) + (sigCountry ? 1 : 0);
   // طلب ليه بوابة معروفة (PDF/موقع/فيديو/صوت/بحث/شراء/ملف): البوابة أصدق من أي مطابقة.
   if (multi < 2 && typeof gateKind === 'function' && gateKind(t)) return false;
   let r = null;
@@ -23336,6 +23664,9 @@ async function intentRoute(t) {
     if (sigPrice) parts.push({ capability: 'currency_rate', params: {}, confidence: 0.95, clarify: null });
     if (sigClock) parts.push({ capability: 'clock_time', params: {}, confidence: 0.95, clarify: null });
     if (sigPrayer) parts.push({ capability: 'prayer_times', params: {}, confidence: 0.95, clarify: null });
+    if (sigPct) parts.push({ capability: 'percent', params: {}, confidence: 0.95, clarify: null });
+    if (sigCountry) parts.push({ capability: 'product_facts', params: { field: 'price' }, confidence: 0.95, clarify: null });
+    if (sigExp) parts.push({ capability: 'expense_log', params: {}, confidence: 0.95, clarify: null });
   }
   if (!parts.length) return false;
 
@@ -23388,6 +23719,127 @@ async function intentRoute(t) {
   return true;
 }
 
+function nrmName0(x) {
+  return String(x || '').replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+}
+/* الاسم المركّب: رابط (عبد/أبو/أم/ابن/بنت) + اللي بعده = اسم واحد.
+   قاعدة واحدة في المسارين — سطر الحصة المجرّد وتقرير الحصص. */
+const NAME_LINK_WORD = /^(?:عبد|ابو|أبو|ام|أم|ابن|ابنه|بنت|الحاج|الشيخ)$/;
+/* كلمات مش أسماء طلاب: فلوس، ملخصات، وربط كلام. سطر فيه واحدة منهم مش سطر حصة. */
+const STOP_NAME_WORD = /^(?:صرفت|صرفنا|دفعت|دفعنا|سددت|اشتريت|شريت|كمان|وكمان|برضه|تاني|مصروف|مصاريف|ميزانيه|ميزانية|فاضل|باقي|رصيد|اجمالي|إجمالي|مجموع|حساب|بند|بنود|دفعه|دفعة|تحويل|راتب|سلفه|سلفة|حصة|حصه|حصص|الحصة|الحصه|تقرير|كشف|غير|مدفوعة|مدفوع|مدفوعه|معلقة|معلقه|معفاة|معفاه|متدفعتش|اللي)$/;
+function nameRunOf(words) {
+  const w = (Array.isArray(words) ? words : []).filter(Boolean);
+  if (!w.length) return { name: '', extra: [] };
+  if (w.length === 1) return { name: w[0], extra: [] };
+  for (let k = Math.max(0, w.length - 3); k < w.length - 1; k += 1) {
+    if (NAME_LINK_WORD.test(w[k]) && k <= 1 && k + 2 >= w.length) return { name: w.join(' '), extra: [] };
+  }
+  return { name: w[0], extra: w.slice(1) };
+}
+try { window.__rafiqNameRun = nameRunOf; window.__rafiqNameLink = NAME_LINK_WORD; window.__rafiqStopName = STOP_NAME_WORD; } catch (e) { /* ignore */ }
+
+/* سطر حصة مجرّد: اسم + مبلغ (+ تاريخ اختياري) (+ حالة اختيارية).
+   كل سطور الرسالة لازم تكون سطور حصص، وإلا المسار ده مش ليها. */
+/* تحليل سطر حصة واحد: { row } أو { ask } أو null لو السطر مش سطر حصة. */
+function sessLineParse(ln0, todayISO) {
+  let ln = String(ln0 == null ? '' : ln0).replace(/\s+/g, ' ').trim();
+  if (!ln) return null;
+  // الأمر الصريح «سجل حصة …» له مساره — مش هنا.
+  if (/^(?:سجل|سجّل|سجلت|سجّلت)\s+(?:حصة|حصه|حصص)(?:\s|$)/.test(ln)) return null;
+  // «صرفت/دفعت + مبلغ» مصروف، و«وكمان ٢٠٠» كلام مش اسم طالب — دول مش سطور حصص.
+  if (/^(?:صرفت|صرفنا|دفعت|دفعنا|سددت|اشتريت|شريت|كمان|وكمان|برضه|تاني)(?:\s|$)/.test(ln)) return null;
+  // «حصة سلمى ٤٠٠» = سطر حصة بالكلمة الصريحة.
+  ln = ln.replace(/^(?:حصة|حصه|حصص|الحصة|الحصه)\s+/, '').trim();
+  if (!ln) return null;
+  const m = ln.match(/^([\u0621-\u064A][\u0621-\u064A\s]{0,30}?)\s+(\d+(?:[.,]\d+)?)(?:\s+(\d{4}-\d{1,2}-\d{1,2}))?\s*(.*)$/);
+  if (!m) return null;
+  const words = m[1].trim().split(/\s+/).filter(Boolean);
+  // أي كلمة من كلمات الفلوس/الملخصات جوّه الاسم = السطر مش سطر حصة.
+  if (words.some((w) => STOP_NAME_WORD.test(w))) return null;
+  const run = nameRunOf(words);
+  if (!run.name) return null;
+  // اسمين من غير رابط («مريم يوسف 400») = محتاج توضيح، مش اسم مركّب مخترع.
+  if (run.extra.length) {
+    const hasCtx = Boolean(m[3]) || /مدفوع|معلقة|معلقه|معفاة|معفاه/.test(String(m[4] || ''));
+    return hasCtx ? { ask: { line: ln, extra: run.extra } } : null;
+  }
+  const amount = Number(String(m[2]).replace(/,/g, ''));
+  if (!amount) return null;
+  const rest = String(m[4] || '').trim();
+  let status = 'غير مدفوعة';
+  let paid = 0;
+  if (rest) {
+    const st = rest.match(/^مدفوع(?:ة|ه)?(?:\s+(\d+(?:[.,]\d+)?))?$/);
+    if (st) { status = 'مدفوعة'; paid = st[1] ? Number(String(st[1]).replace(/,/g, '')) : amount; }
+    else if (/^(?:معلقة|معلقه)$/.test(rest)) status = 'معلقة';
+    else if (/^(?:معفاة|معفاه|إعفاء|اعفاء)$/.test(rest)) status = 'معفاة';
+    else return null;
+  }
+  return { row: { name: run.name, amount, date: m[3] || todayISO, hasDate: Boolean(m[3]), status, paid } };
+}
+
+function sessLineRows(text, todayISO) {
+  const raw0 = String(text == null ? '' : text).trim();
+  // عنوان تقرير («حصص غير مدفوعة» · «تقرير الحصص» · «كشف») أو سطر فيه نقطتين = مسار التقرير، مش سطر حصة.
+  if (/^(?:حصص|تقرير|كشف|عايز|فاضل|غير\s*مدفوع)/.test(raw0) || /[:：]/.test(raw0)) return null;
+  const lines = raw0.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  if (!lines.length || lines.length > 20) return null;
+  const rows = [];
+  for (const ln0 of lines) {
+    const p = sessLineParse(ln0, todayISO);
+    if (!p) return null;
+    if (p.ask) return p;
+    rows.push(p.row);
+  }
+  return { rows };
+}
+
+/* بلوك تقرير: عنوان + سطور حصص. بيرجّع الصفوف اللي تتضاف على السجل. */
+function sessBlockRows(text, todayISO) {
+  const lines = String(text == null ? '' : text).split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  if (!lines.length || lines.length > 25) return null;
+  const rows = [];
+  for (const ln0 of lines) {
+    // عنوان التقرير بيتشال زي ما هو — مش بيتقري سطر حصة ولا بيتحوّل لسطر.
+    if (/^(?:حصص|تقرير|كشف|غير\s*مدفوع|مستحقات|متأخرات|عايز\s*(?:تقرير|كشف)|لشهر|عن\s*شهر)/.test(ln0)) continue;
+    const p = sessLineParse(ln0, todayISO);
+    if (p && p.ask) return p;
+    if (p && p.row) { rows.push(p.row); continue; }
+    // سطر عنوان مش سطر حصة (اسم تقرير · نقطتين · سطر بلا رقم): بيتشال والباقي بيتقرا.
+    const isHeader = /^(?:حصص|تقرير|كشف|غير\s*مدفوع|مستحقات|متأخرات|لشهر|عن\s*شهر|شهر|الطلاب|الطالب)/.test(ln0) || /[:：]/.test(ln0) || !/\d/.test(ln0);
+    if (!isHeader) return null;
+  }
+  return { rows };
+}
+
+function sessRowsOf(r) {
+  const q = String(r).trim().match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s+(\d{4}-\d{1,2}-\d{1,2})(.*)$/);
+  const nm = q ? q[1].trim() : String(r).trim().split(/\s+/)[0];
+  const a1 = q ? Number(String(q[2]).replace(/,/g, '')) : Number(String((String(r).match(/(\d+(?:[.,]\d+)?)/) || ['0'])[0]).replace(/,/g, ''));
+  const mp = String(r).match(/مدفوع\s*(\d+(?:[.,]\d+)?)/);
+  let pd = mp ? Number(String(mp[1]).replace(/,/g, '')) : 0;
+  if (!mp && /مدفوع[هة]?/.test(String(r))) pd = a1;
+  return { nm, amt: a1, paid: pd, rem: Math.max(0, a1 - pd) };
+}
+function sessReportText(rows) {
+  const items = rows.map(sessRowsOf).filter((i) => i.amt > 0);
+  if (!items.length) return 'مفيش حصص مسجلة.';
+  const zero = items.filter((i) => i.paid === 0 && i.rem > 0).length;
+  const part = items.filter((i) => i.paid > 0 && i.rem > 0).length;
+  const totalRem = items.reduce((t, i) => t + i.rem, 0);
+  const names = items.filter((i) => i.rem > 0).map((i) => i.nm + ' ' + i.rem.toFixed(2)).join(' · ');
+  return toAr(items.length) + ' حصة · غير مدفوعة ' + toAr(zero) + ' · جزئية ' + toAr(part)
+    + ' · المتبقي ' + totalRem.toFixed(2) + ' EGP' + (names ? ' — ' + names : ' — مفيش متبقي على حد');
+}
+function sessAppend(line) {
+  const n = String(line).replace(/\s+/g, ' ').trim();
+  if (!n) return;
+  const prev = Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows : [];
+  if (prev.some((x) => String(x).replace(/\s+/g, ' ').trim() === n)) return;
+  freeState.unpaidRows = prev.concat([n]);
+  freeSave();
+}
+
 function freeGameCard(note) {
   pending = null;
   const b = addBot();
@@ -23396,6 +23848,16 @@ function freeGameCard(note) {
   slot.style.cssText = 'margin-top:8px';
   b.append(slot);
   scrollDown();
+  // تنسيق الشات الضيّق: العداد والليبل ما يركبوش على بعض على ٣٧٥px.
+  if (!freeGameCard.styled) {
+    freeGameCard.styled = true;
+    const st = document.createElement('style');
+    st.textContent = '.gg-slot .rafiq-gg{max-width:100%}'
+      + '.gg-slot .rafiq-gg__label{display:block;margin-bottom:10px}'
+      + '.gg-slot .rafiq-gg__count{display:block;clear:both;margin-top:14px}'
+      + '@media (max-width:420px){.gg-slot .rafiq-gg{padding:12px}.gg-slot .rafiq-gg__row{flex-direction:column}.gg-slot .rafiq-gg__msg{min-height:0;margin-top:10px}}';
+    document.head.append(st);
+  }
   let mounted = false;
   try {
     if (typeof window.rafiqGameGuess === 'function') { window.rafiqGameGuess(slot, {}); mounted = true; }
@@ -23419,6 +23881,14 @@ function freeLayer(t) {
   }
   if (numberGame) {
     freeGameCard(null);
+    return true;
+  }
+
+  /* ---------- «خلاص» كلمة إقفال، مش كلمة مش مفهومة ---------- */
+  if (/^(?:خلاص|تمام|تمام خلاص|خلاص كده|كفايه|كفايه كده|كفايه كدا|بلاش|نسيت|موضوع جديد|ابدأ من جديد|ابدا من جديد|من الاول|من جديد)\s*[.!]*$/.test(d)) {
+    freeReply('تمام. ابدأ الأمر اللي بعده وأنا أكمّل — من غير ما أفترض حاجة عن اللي قبله.',
+      'سجل الحصص والمصاريف زي ما هو — الكلمة دي مش بتمسحه.',
+      'إقفال السياق بكلمة إقفال.');
     return true;
   }
 
@@ -23861,7 +24331,7 @@ async function handle(text) {
       return;
     } else if (turn.action === 'reset') {
       pending = null;
-      reply({ text: 'مسحت السياق اللي فات. ابدأ الأمر من الأول.', note: 'الحالة اللي كانت مفتوحة اتقفلت (' + CONVERSATION_VERSION + ').' });
+      reply({ text: 'مسحت السياق اللي فات. ابدأ الأمر من الأول.', note: 'الحالة اللي كانت مفتوحة اتقفلت. سجل الحصص والمصاريف زي ما هو — المسح مش بيلمسه.' });
       return;
     }
   }
