@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + 'b930d44b')) {
-          sessionStorage.setItem('sw-clean-' + 'b930d44b', '1');
+        if (!sessionStorage.getItem('sw-clean-' + '137ee366')) {
+          sessionStorage.setItem('sw-clean-' + '137ee366', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">b930d44b</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">137ee366</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -693,6 +693,503 @@ module.exports = {
 
 window.rafiqFact = (module.exports && module.exports.rafiqFact) || (typeof rafiqFact === 'function' ? rafiqFact : null);
 window.RafiqFacts = module.exports;
+
+</script>
+<script>
+var module = { exports: {} };
+/* ledger.js: رفيق: سجل مصاريف وحصص (expense / session).
+ * حتمي 100%، صفر بيانات مخترعة: مفيش سطر بيتطبع غير اللي المستخدم كتبه.
+ * يشتغل في المتصفح (globalThis.rafiqLedger + localStorage) وفي Node (module.exports).
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module && module.exports) module.exports = api;
+  if (root && !root.rafiqLedger) root.rafiqLedger = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var STORAGE_KEY = 'rafiq.ledger.v1';
+  var KINDS = ['expense', 'session', 'budget'];
+  var EMPTY_TEXT = 'مفيش بيانات مسجلة';
+  var AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+
+  /* ---------- أدوات رقمية ---------- */
+
+  // توحيد الأرقام: عربية-هندية (٠-٩)، فارسية (۰-۹)، فاصلة عشرية عربية ٫، فاصلة آلاف ٬،
+  // وعلامات اتجاه/مسافات غير مرئية. النتيجة أرقام ASCII فقط.
+  function normalizeDigits(input) {
+    var s = String(input);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0x0660 && c <= 0x0669) out += String.fromCharCode(48 + c - 0x0660);
+      else if (c >= 0x06F0 && c <= 0x06F9) out += String.fromCharCode(48 + c - 0x06F0);
+      else if (c === 0x066B) out += '.';
+      else if (c === 0x066C) out += '';
+      else if (c === 0x200E || c === 0x200F || c === 0x061C || c === 0x202A || c === 0x202B ||
+               c === 0x202C || c === 0x202D || c === 0x202E || c === 0x2066 || c === 0x2067 ||
+               c === 0x2068 || c === 0x2069) out += '';
+      else if (c === 0x0020 || c === 0x00A0 || c === 0x202F || c === 0x2009 || c === 0x0009) out += '';
+      else out += s.charAt(i);
+    }
+    return out;
+  }
+
+  // EPS بديل لـ Number.EPSILON (مش موجود في متصفحات قديمة)، نفس القيمة.
+  var EPS = (typeof Number.EPSILON === 'number') ? Number.EPSILON : 2.220446049250313e-16;
+
+  function round2(n) { return Math.round((n + EPS) * 100) / 100; }
+  function round1(n) { return Math.round((n + EPS) * 10) / 10; }
+
+  // عرض رقم بأرقام عربية-هندية، بفاصلة عشرية عربية. مثال: 66.7 -> ٦٦٫٧
+  function formatAmount(n) {
+    if (typeof n !== 'number' || !isFinite(n)) return '·';
+    var v = round2(n);
+    var s = String(v);
+    if (s.indexOf('e') !== -1 || s.indexOf('E') !== -1) s = v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    return arDigits(s).replace('.', '٫');
+  }
+
+  function arDigits(s) {
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      out += (c >= 48 && c <= 57) ? AR_DIGITS.charAt(c - 48) : s.charAt(i);
+    }
+    return out;
+  }
+
+  // بصمة ثابتة (FNV-1a 32-bit): نفس النص = نفس البصمة على أي محرك JS.
+  function fnv(str) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      // h * 16777619 (0x01000193) بالوردات، نفس نتيجة Math.imul بدون الاعتماد عليه.
+      h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+    }
+    return ('0000000' + h.toString(16)).slice(-8);
+  }
+
+  /* ---------- الحالة والتخزين ---------- */
+
+  function emptyState() { return { expense: [], session: [], budget: [] }; }
+
+  function memoryStore() {
+    var m = {};
+    return {
+      get: function (k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
+      set: function (k, v) { m[k] = String(v); },
+      remove: function (k) { delete m[k]; }
+    };
+  }
+
+  function defaultStore() {
+    var mem = memoryStore();
+    var ls = null;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage &&
+          typeof localStorage.getItem === 'function' && typeof localStorage.setItem === 'function') {
+        var probe = '__rafiq_ledger_probe__';
+        localStorage.setItem(probe, '1');
+        localStorage.removeItem(probe);
+        ls = localStorage;
+      }
+    } catch (e) { ls = null; }
+    return {
+      get: function (k) {
+        try { return ls ? ls.getItem(k) : mem.get(k); } catch (e) { return mem.get(k); }
+      },
+      set: function (k, v) {
+        try { if (ls) { ls.setItem(k, String(v)); return; } } catch (e) { /* احتياطي في الذاكرة */ }
+        mem.set(k, v);
+      },
+      remove: function (k) {
+        try { if (ls) { ls.removeItem(k); return; } } catch (e) { /* احتياطي */ }
+        mem.remove(k);
+      }
+    };
+  }
+
+  function loadState(store) {
+    var raw;
+    try { raw = store.get(STORAGE_KEY); } catch (e) { return emptyState(); }
+    if (typeof raw !== 'string' || raw === '') return emptyState();
+    var parsed;
+    try { parsed = JSON.parse(raw); } catch (e) { return emptyState(); }
+    if (!parsed || typeof parsed !== 'object') return emptyState();
+    var st = emptyState();
+    for (var k = 0; k < KINDS.length; k++) {
+      var kind = KINDS[k];
+      var list = Array.isArray(parsed[kind]) ? parsed[kind] : [];
+      st[kind] = list.filter(function (e) {
+        if (!e || typeof e !== 'object' || typeof e.id !== 'string' || typeof e.date !== 'string') return false;
+        if (kind === 'session') return typeof e.name === 'string' && (e.status === 'present' || e.status === 'absent');
+        return typeof e.amount === 'number' && isFinite(e.amount) && e.amount > 0;
+      });
+    }
+    return st;
+  }
+
+  function saveState(store, st) {
+    try { store.set(STORAGE_KEY, JSON.stringify(st)); return true; } catch (e) { return false; }
+  }
+
+  /* ---------- التحقق ---------- */
+
+  function fail(error) { return { ok: false, error: error }; }
+
+  function parseAmount(input) {
+    var bad = 'مبلغ غير صالح: لازم رقم (مثال: 120 أو ١٢٠)';
+    if (typeof input === 'number') {
+      if (!isFinite(input)) return fail(bad);
+      if (input <= 0) return fail('مبلغ غير صالح: لازم يكون أكبر من صفر');
+      var rn = round2(input);
+      if (rn <= 0) return fail('مبلغ غير صالح: أصغر من ٠٫٠١');
+      if (rn >= 1e12) return fail('مبلغ كبير أوي: الحد الأقصى 1,000,000,000,000');
+      return { ok: true, value: rn };
+    }
+    if (typeof input !== 'string') return fail(bad);
+    var shown = input.trim();
+    var s = normalizeDigits(shown);
+    if (s === '') return fail(bad);
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    if (!/^\d+(\.\d+)?$/.test(s)) return fail('مبلغ غير صالح: «' + shown + '» مش رقم');
+    var v = Number(s);
+    if (!isFinite(v)) return fail(bad);
+    if (v <= 0) return fail('مبلغ غير صالح: لازم يكون أكبر من صفر');
+    var rv = round2(v);
+    if (rv <= 0) return fail('مبلغ غير صالح: أصغر من ٠٫٠١');
+    if (rv >= 1e12) return fail('مبلغ كبير أوي: الحد الأقصى 1,000,000,000,000');
+    return { ok: true, value: rv };
+  }
+
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+  function daysInMonth(y, m) {
+    if (m === 2) return ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : 28;
+    return (m === 4 || m === 6 || m === 9 || m === 11) ? 30 : 31;
+  }
+
+  function parseDateOnly(input) {
+    if (typeof input !== 'string') return fail('تاريخ غير صالح: استخدم صيغة 2026-12-29');
+    var shown = input.trim();
+    var s = normalizeDigits(shown).replace(/\//g, '-');
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+    if (!m) return fail('تاريخ غير صالح: استخدم صيغة 2026-12-29');
+    var y = Number(m[1]), mo = Number(m[2]), da = Number(m[3]);
+    if (mo < 1 || mo > 12 || da < 1 || da > daysInMonth(y, mo)) {
+      return fail('تاريخ غير صالح: «' + shown + '» مش تاريخ حقيقي');
+    }
+    return { ok: true, value: y + '-' + pad2(mo) + '-' + pad2(da) };
+  }
+
+  function todayFrom(clock) {
+    var d;
+    try { d = clock(); } catch (e) { d = null; }
+    if (typeof d === 'string') {
+      var p = parseDateOnly(d);
+      if (p.ok) return p.value;
+    }
+    if (!(d instanceof Date) || isNaN(d.getTime())) d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function parseDate(input, clock) {
+    if (input === undefined || input === null || input === '') {
+      return { ok: true, value: todayFrom(clock), fromClock: true };
+    }
+    return parseDateOnly(input);
+  }
+
+  function parseName(input) {
+    if (typeof input !== 'string') return fail('اسم الطالب مطلوب');
+    var s = input.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (s === '') return fail('اسم الطالب مطلوب');
+    if (s.length > 120) return fail('اسم الطالب أطول من ١٢٠ حرف');
+    return { ok: true, value: s };
+  }
+
+  var PRESENT = { 'present': 1, 'حاضر': 1, 'حضور': 1 };
+  var ABSENT = { 'absent': 1, 'غائب': 1, 'غياب': 1 };
+
+  function parseStatus(input) {
+    if (typeof input !== 'string') return fail('حالة غير معروفة: استخدم حاضر أو غائب');
+    var s = input.trim().toLowerCase();
+    if (PRESENT[s]) return { ok: true, value: 'present' };
+    if (ABSENT[s]) return { ok: true, value: 'absent' };
+    return fail('حالة غير معروفة: استخدم حاضر أو غائب');
+  }
+
+  function checkKind(kind) {
+    if (KINDS.indexOf(kind) === -1) throw new Error('نوع غير معروف: استخدم expense أو session أو budget');
+  }
+
+  function normalizeEntry(kind, entry, clock) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return fail(kind === 'session' ? 'الحصة لازم تكون كائن فيه name و status' : 'المصروف لازم يكون كائن فيه amount');
+    }
+    if (kind === 'expense' || kind === 'budget') {
+      var a = parseAmount(entry.amount);
+      if (!a.ok) return a;
+      var d = parseDate(entry.date, clock);
+      if (!d.ok) return d;
+      var note = '';
+      if (entry.note !== undefined && entry.note !== null) {
+        if (typeof entry.note !== 'string') return fail('الوصف لازم يكون نص');
+        note = entry.note.replace(/\s+/g, ' ').trim().slice(0, 200);
+      }
+      return { ok: true, value: { date: d.value, amount: a.value, note: note } };
+    }
+    var n = parseName(entry.name);
+    if (!n.ok) return n;
+    var st = parseStatus(entry.status);
+    if (!st.ok) return st;
+    var sd = parseDate(entry.date, clock);
+    if (!sd.ok) return sd;
+    return { ok: true, value: { date: sd.value, name: n.value, status: st.value } };
+  }
+
+  /* ---------- بناء السجلات ---------- */
+
+  // المعرف حتمي: بيعتمد على الترتيب + بصمة المحتوى. مفيش وقت ومفيش عشوائية.
+  function makeEntry(kind, index, value) {
+    var canon = kind === 'session'
+      ? ['session', index, value.date, value.name, value.status].join('|')
+      : [kind, index, value.date, value.amount, value.note].join('|');
+    var id = kind + '-' + ('0000' + (index + 1)).slice(-4) + '-' + fnv(canon);
+    var out = { id: id, index: index, kind: kind, date: value.date };
+    if (kind === 'session') { out.name = value.name; out.status = value.status; }
+    else { out.amount = value.amount; out.note = value.note; }
+    return out;
+  }
+
+  function expenseTotals(entries) {
+    var total = 0;
+    for (var i = 0; i < entries.length; i++) total += entries[i].amount;
+    total = round2(total);
+    return { count: entries.length, total: total, totalDisplay: formatAmount(total) };
+  }
+
+  // الميزانية الحالية = آخر ميزانية مسجلة (لو المستخدم قال ٣٠٠٠ وبعدين ٥٠٠٠، الحالية ٥٠٠٠).
+  function budgetTotals(entries) {
+    var current = entries[entries.length - 1].amount;
+    return { count: entries.length, current: current, currentDisplay: formatAmount(current) };
+  }
+
+  function totalsFor(kind, entries) {
+    if (kind === 'session') return sessionTotals(entries);
+    if (kind === 'budget') return budgetTotals(entries);
+    return expenseTotals(entries);
+  }
+
+  function sessionTotals(entries) {
+    var present = 0, absent = 0;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].status === 'present') present++; else absent++;
+    }
+    var students = present + absent;
+    if (students === 0) return null; // مفيش طلاب: مفيش نسبة (مش صفر مخترع)
+    var rate = round1((present / students) * 100);
+    return { students: students, present: present, absent: absent, rate: rate, rateDisplay: formatAmount(rate) + '٪' };
+  }
+
+  function expenseRow(e) {
+    var line = formatAmount(e.amount) + (e.note ? ' · ' + e.note : '');
+    return { id: e.id, index: e.index, date: e.date, amount: e.amount,
+      amountDisplay: formatAmount(e.amount), note: e.note, line: line };
+  }
+
+  function sessionRow(e) {
+    var label = e.status === 'present' ? 'حاضر' : 'غائب';
+    return { id: e.id, index: e.index, date: e.date, name: e.name, status: e.status,
+      statusLabel: label, line: e.name + ': ' + label };
+  }
+
+  /* ---------- الفلتر ---------- */
+
+  function normalizeFilter(filter) {
+    if (filter === undefined || filter === null) return { ok: true, value: {} };
+    if (typeof filter !== 'object' || Array.isArray(filter)) return fail('الفلتر لازم يكون كائن');
+    var out = {};
+    if (filter.from !== undefined && filter.from !== null && filter.from !== '') {
+      var f = parseDateOnly(filter.from);
+      if (!f.ok) return f;
+      out.from = f.value;
+    }
+    if (filter.to !== undefined && filter.to !== null && filter.to !== '') {
+      var t = parseDateOnly(filter.to);
+      if (!t.ok) return t;
+      out.to = t.value;
+    }
+    if (filter.name !== undefined && filter.name !== null && filter.name !== '') {
+      var n = parseName(filter.name);
+      if (!n.ok) return n;
+      out.name = n.value;
+    }
+    if (filter.q !== undefined && filter.q !== null && filter.q !== '') {
+      if (typeof filter.q !== 'string') return fail('البحث لازم يكون نص');
+      out.q = filter.q.replace(/\s+/g, ' ').trim();
+    }
+    if (filter.limit !== undefined && filter.limit !== null) {
+      var lim = filter.limit;
+      if (typeof lim === 'string') lim = Number(normalizeDigits(lim.trim()));
+      if (typeof lim !== 'number' || !isFinite(lim) || lim < 1 || Math.floor(lim) !== lim) {
+        return fail('الحد لازم يكون رقم صحيح أكبر من صفر');
+      }
+      out.limit = lim;
+    }
+    if (out.from && out.to && out.from > out.to) return fail('المدى مقلوب: البداية بعد النهاية');
+    return { ok: true, value: out };
+  }
+
+  function matchesFilter(e, f) {
+    if (f.from && e.date < f.from) return false;
+    if (f.to && e.date > f.to) return false;
+    if (f.name && e.name !== f.name) return false;
+    if (f.q) {
+      var hay = (e.note || '') + ' ' + (e.name || '');
+      if (hay.indexOf(f.q) === -1) return false;
+    }
+    return true;
+  }
+
+  /* ---------- الواجهة ---------- */
+
+  function createLedger(options) {
+    options = options || {};
+    var store = options.store || defaultStore();
+    var clock = typeof options.clock === 'function' ? options.clock : function () { return new Date(); };
+
+    function record(kind, entry) {
+      checkKind(kind);
+      var norm = normalizeEntry(kind, entry, clock);
+      if (!norm.ok) return { ok: false, error: norm.error };
+      var state = loadState(store);
+      var list = state[kind];
+      var made = makeEntry(kind, list.length, norm.value);
+      list.push(made);
+      if (!saveState(store, state)) return { ok: false, error: 'مقدرتش أحفظ: تخزين المتصفح ممتلي أو مقفول' };
+      return { ok: true, entryId: made.id, entry: made, totals: totalsFor(kind, list) };
+    }
+
+    // كل الإدخالات أو مفيش: لو بند واحد غلط، مفيش حاجة بتتسجل.
+    function recordMany(kind, entries) {
+      checkKind(kind);
+      if (!Array.isArray(entries) || entries.length === 0) {
+        return { ok: false, error: 'لازم قائمة إدخالات فيها بند واحد على الأقل', recorded: [] };
+      }
+      var state = loadState(store);
+      var list = state[kind];
+      var made = [];
+      for (var i = 0; i < entries.length; i++) {
+        var norm = normalizeEntry(kind, entries[i], clock);
+        if (!norm.ok) return { ok: false, error: 'البند ' + arDigits(String(i + 1)) + ': ' + norm.error, recorded: [] };
+        made.push(makeEntry(kind, list.length + i, norm.value));
+      }
+      for (var j = 0; j < made.length; j++) list.push(made[j]);
+      if (!saveState(store, state)) return { ok: false, error: 'مقدرتش أحفظ: تخزين المتصفح ممتلي أو مقفول', recorded: [] };
+      return { ok: true, entryIds: made.map(function (e) { return e.id; }), entries: made,
+        totals: totalsFor(kind, list) };
+    }
+
+    function report(kind, filter) {
+      checkKind(kind);
+      var f = normalizeFilter(filter);
+      if (!f.ok) throw new Error(f.error);
+      var state = loadState(store);
+      var all = state[kind];
+      var picked = [];
+      for (var i = 0; i < all.length; i++) if (matchesFilter(all[i], f.value)) picked.push(all[i]);
+      if (f.value.limit && picked.length > f.value.limit) picked = picked.slice(picked.length - f.value.limit);
+      var rows = picked.map(kind === 'session' ? sessionRow : expenseRow);
+      if (rows.length === 0) {
+        return { kind: kind, empty: true, rows: [], totals: null, text: EMPTY_TEXT };
+      }
+      var totals, text;
+      if (kind === 'session') {
+        totals = sessionTotals(picked);
+        text = 'الحضور ' + formatAmount(totals.present) + ' من ' + formatAmount(totals.students) + ' · النسبة ' + totals.rateDisplay;
+      } else if (kind === 'budget') {
+        totals = budgetTotals(picked);
+        text = 'الميزانية ' + totals.currentDisplay;
+      } else {
+        totals = expenseTotals(picked);
+        text = 'الإجمالي ' + totals.totalDisplay + ' · عدد البنود ' + arDigits(String(totals.count));
+      }
+      return { kind: kind, empty: false, rows: rows, totals: totals, text: text };
+    }
+
+    // «فاضل معايا كام» = الميزانية الحالية ناقص إجمالي المصاريف. مفيش ميزانية = مفيش رقم مخترع.
+    function remaining(filter) {
+      var f = normalizeFilter(filter);
+      if (!f.ok) throw new Error(f.error);
+      var state = loadState(store);
+      var budgets = state.budget.filter(function (e) { return matchesFilter(e, f.value); });
+      var expenses = state.expense.filter(function (e) { return matchesFilter(e, f.value); });
+      var hasBudget = budgets.length > 0;
+      var hasExpenses = expenses.length > 0;
+      var budget = hasBudget ? budgets[budgets.length - 1].amount : null;
+      var spent = hasExpenses ? expenseTotals(expenses).total : null;
+      if (!hasBudget && !hasExpenses) {
+        return { ok: true, hasBudget: false, hasExpenses: false, budget: null, spent: null,
+          remaining: null, over: null, text: 'مفيش ميزانية مسجلة ومفيش مصاريف مسجلة' };
+      }
+      if (!hasBudget) {
+        return { ok: true, hasBudget: false, hasExpenses: true, budget: null, spent: spent,
+          remaining: null, over: null, text: 'مفيش ميزانية مسجلة، إجمالي المصاريف ' + formatAmount(spent) };
+      }
+      var left = round2(budget - (hasExpenses ? spent : 0));
+      var over = left < 0 ? round2(-left) : 0;
+      var text;
+      if (over > 0) text = 'زيادة ' + formatAmount(over) + ' عن ميزانية ' + formatAmount(budget);
+      else if (!hasExpenses) text = 'فاضل ' + formatAmount(left) + ' من ميزانية ' + formatAmount(budget) + ' (مفيش مصاريف مسجلة)';
+      else text = 'فاضل ' + formatAmount(left) + ' من ميزانية ' + formatAmount(budget);
+      return { ok: true, hasBudget: true, hasExpenses: hasExpenses, budget: budget,
+        spent: hasExpenses ? spent : null, remaining: left, over: over, text: text };
+    }
+
+    function reset(kind) {
+      var state = loadState(store);
+      if (kind === undefined || kind === null) {
+        saveState(store, emptyState());
+        return { ok: true, kind: 'all' };
+      }
+      checkKind(kind);
+      state[kind] = [];
+      saveState(store, state);
+      return { ok: true, kind: kind };
+    }
+
+    function snapshot() {
+      var state = loadState(store);
+      var out = {};
+      for (var i = 0; i < KINDS.length; i++) {
+        out[KINDS[i]] = state[KINDS[i]].map(function (e) { return JSON.parse(JSON.stringify(e)); });
+      }
+      return out;
+    }
+
+    return {
+      record: record,
+      recordMany: recordMany,
+      report: report,
+      remaining: remaining,
+      reset: reset,
+      snapshot: snapshot,
+      parseAmount: parseAmount,
+      formatAmount: formatAmount,
+      normalizeDigits: normalizeDigits,
+      KINDS: KINDS.slice(),
+      STORAGE_KEY: STORAGE_KEY,
+      EMPTY_TEXT: EMPTY_TEXT,
+      create: createLedger
+    };
+  }
+
+  return createLedger();
+});
+
+window.rafiqLedger = (module.exports && module.exports.rafiqLedger) || window.rafiqLedger || module.exports;
 
 </script>
 <script>
@@ -22598,6 +23095,20 @@ function intentProductFacts(p, raw) {
   return true;
 }
 
+function ledgerOn() {
+  return typeof window.rafiqLedger === 'object' && window.rafiqLedger && typeof window.rafiqLedger.report === 'function';
+}
+function ledgerRecordExpenses(items) {
+  if (!ledgerOn()) return null;
+  const list = items.map((x) => ({ amount: x.amt, note: x.what })).filter((x) => x.amount > 0);
+  if (!list.length) return null;
+  try { return window.rafiqLedger.recordMany('expense', list); } catch (e) { return null; }
+}
+function ledgerExpenseReport() {
+  if (!ledgerOn()) return null;
+  try { return window.rafiqLedger.report('expense'); } catch (e) { return null; }
+}
+
 function intentExpenseLog(p) {
   const items = (p.params && Array.isArray(p.params.items)) ? p.params.items : [];
   const cur0 = (p.params && p.params.currency) || null;
@@ -22612,6 +23123,16 @@ function intentExpenseLog(p) {
   }
   if (!added) return false;
   freeSave();
+  const led = ledgerRecordExpenses(freeState.expenses.slice(-added));
+  if (led && led.ok) {
+    const rep = ledgerExpenseReport();
+    const last2 = led.entries[led.entries.length - 1];
+    const curNow = freeState.expenses[freeState.expenses.length - 1].cur;
+    freeReply('سجّلت مصروف ' + freeAr(last2.amount) + ' ' + curNow + ' على ' + (last2.note || 'مصروف') + '. ' + (rep ? rep.text : ''),
+      'اكتب «فاضل معايا كام» وأنا أقولك الباقي.',
+      'سجل المصاريف: ' + (rep ? rep.text : ''));
+    return true;
+  }
   const cur = freeState.expenses[freeState.expenses.length - 1].cur;
   const same = freeState.expenses.filter((x) => x.cur === cur);
   const total = same.reduce((s, x) => s + x.amt, 0);
@@ -22623,6 +23144,18 @@ function intentExpenseLog(p) {
 }
 
 function intentExpenseSummary() {
+  const led = ledgerExpenseReport();
+  if (led) {
+    if (led.empty) {
+      freeReply('مفيش مصاريف مسجلة عندي — فمش هخترع رقم. اكتب مصروفك زي «صرفت ٥٠ على الغدا» وأنا أجمّعهم.',
+        null, 'تقرير المصاريف: مفيش بيانات مسجلة.');
+      return true;
+    }
+    freeReply('إجمالي المصاريف: ' + led.text + '.',
+      'مفيش ميزانية مسجلة، فمفيش «فاضل» — ده إجمالي المصاريف اللي انت كتبتها.',
+      'تقرير المصاريف: ' + led.text + '.');
+    return true;
+  }
   const ex = freeState.expenses;
   if (!ex.length) {
     freeReply('مفيش مصاريف مسجّلة عندي لسه، فمش هخترع رقم. اكتب مصروفك زي «صرفت ٥٠ على الغدا» وأنا أجمّعهم وأقولك الفاضل.',
@@ -22734,6 +23267,51 @@ async function intentRoute(t) {
   if (/(?:دفعت|دفع|سددت|مدفعتش|مدفعت|دفعوا)/.test(nrmT) && /^\s*[\u0621-\u064A][\u0621-\u064A\s]{1,24}(?:دفعت|دفع|سددت)/.test(nrmT)) {
     const capU = capByCapability('unpaid-sessions');
     if (capU) { await runFallback(capU, t, t, 'دفعة على حصة — قدرة الحصص.'); return true; }
+  }
+  // ── السجل: ميزانية / فاضل / حصص طالب — من ledger.js
+  if (typeof window.rafiqLedger === 'object' && window.rafiqLedger) {
+    const L = window.rafiqLedger;
+    const budM = nrmT.match(/(?:ميزانيتي|ميزانية(?:\s*الشهر|\s*اليوم)?)[^\d]{0,12}(\d+(?:[.,]\d+)?)/);
+    if (budM) {
+      const amt = freeNum(budM[1]);
+      if (amt > 0) {
+        try {
+          L.record('budget', { amount: amt });
+          const rem = L.remaining();
+          freeReply('سجّلت ميزانية ' + freeAr(amt) + '. ' + (rem && rem.text ? rem.text : ''),
+            'اكتب مصاريفك وأنا أحسب الفاضل من الميزانية.', 'ميزانية اتسجلت: ' + freeAr(amt) + '.');
+          return true;
+        } catch (e) { /* نكمّل */ }
+      }
+    }
+    const sessFirst = nrmT.match(/فاضل\s*كام\s*حص[هة]\s*(?:ل|لـ)?\s*([\u0621-\u064A]{2,15})/);
+    if (sessFirst) {
+      const who0 = sessFirst[1].trim();
+      try {
+        const rep0 = L.report('session', { name: who0 });
+        freeReply(rep0.empty ? ('مفيش حصص مسجلة لـ' + who0 + ' لسه — اكتب حصصه (الاسم والحالة) وأنا أعدّ.') : (who0 + ': ' + rep0.text + '.'),
+          'العدّ من السجل، مفيش رقم من عندي.', 'حصص ' + who0 + ': ' + (rep0.text || 'مفيش بيانات'));
+        return true;
+      } catch (e) { /* نكمّل */ }
+    }
+    if (/(?:فاضل|باقي|باقى)\s*(?:معايا|معي|لي|لى)?\s*كام(?!\s*حص)|رصيدي\s*كام|كام\s*فاضل\s*(?:معايا|معي)?/.test(nrmT)) {
+      try {
+        const rem = L.remaining();
+        freeReply(rem.text + '.', 'الحساب من السجل: ميزانية ناقص المصاريف. مفيش رقم من عندي.',
+          'الفاضل: ' + rem.text + '.');
+        return true;
+      } catch (e) { /* نكمّل */ }
+    }
+    const sessM = nrmT.match(/فاضل\s*كام\s*حص[هة]\s*(?:ل|لـ)?\s*([\u0621-\u064A]{2,15})/);
+    if (sessM) {
+      const who = sessM[1].trim();
+      try {
+        const rep = L.report('session', { name: who });
+        freeReply(rep.empty ? ('مفيش حصص مسجلة لـ' + who + ' لسه — اكتب حصصه (الاسم والحالة) وأنا أعدّ.') : (who + ': ' + rep.text + '.'),
+          'العدّ من السجل، مفيش رقم من عندي.', 'حصص ' + who + ': ' + (rep.text || 'مفيش بيانات'));
+        return true;
+      } catch (e) { /* نكمّل */ }
+    }
   }
   if (typeof window.rafiqMatchIntent !== 'function') return false;
   // «قسم بالله» / «قسم القرآن»: حلف صريح — يروح للباب الشرعي على طول، ومش قسم موقع.
@@ -22985,8 +23563,10 @@ function freeLayer(t) {
     if (amt !== null && amt > 0) {
       freeState.expenses.push({ amt, cur, what, at: new Date().toISOString().slice(0, 10) });
       freeSave();
+      const led0 = ledgerRecordExpenses([{ amt, what }]);
+      const rep0 = led0 && led0.ok ? ledgerExpenseReport() : null;
       const total = freeState.expenses.filter((x) => x.cur === cur).reduce((s, x) => s + x.amt, 0);
-      freeReply('سجّلت مصروف ' + freeAr(amt) + ' ' + cur + ' على ' + what + '. مجموع مصاريفك ' + freeAr(total) + ' ' + cur + ' في ' + toAr(freeState.expenses.filter((x) => x.cur === cur).length) + ' بند.',
+      freeReply('سجّلت مصروف ' + freeAr(amt) + ' ' + cur + ' على ' + what + '. ' + (rep0 ? 'إجمالي المصاريف: ' + rep0.text + '.' : 'مجموع مصاريفك ' + freeAr(total) + ' ' + cur + '.'),
         'اكتب «فاضل معايا كام» وأنا أقولك الباقي، أو «مصاريفي» أشيل منها حاجة.',
         'مصروف اتسجل: ' + freeAr(amt) + ' ' + cur + ' — ' + what + '.');
       return true;
