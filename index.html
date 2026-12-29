@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + '7739fb7c')) {
-          sessionStorage.setItem('sw-clean-' + '7739fb7c', '1');
+        if (!sessionStorage.getItem('sw-clean-' + '922094ee')) {
+          sessionStorage.setItem('sw-clean-' + '922094ee', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">7739fb7c</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">922094ee</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -301,6 +301,400 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
 </div>
 
 
+<script>
+/*!
+ * game-guess.js: لعبة تخمين الرقم لرفيق
+ * وحدة مستقلة تماماً: مفيش طلبات شبكة، مفيش مكتبات، مفيش صور.
+ * التركيب: <script src="game-guess.js"><\/script> ثم rafiqGameGuess(element)
+ * الترخيص: استخدمها كما تحب داخل صفحاتك.
+ */
+(function (global) {
+  'use strict';
+
+  var VERSION = '1.0.0';
+  var STYLE_ATTR = 'data-rafiq-game-guess';
+  var AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  var instanceCounter = 0;
+
+  var CSS = [
+    '.rafiq-gg{box-sizing:border-box;max-width:440px;width:100%;margin:0 auto;padding:16px;',
+    'border:1px solid #d5dbe6;border-radius:14px;background:#ffffff;color:#16202f;',
+    'font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;',
+    'direction:rtl;text-align:right;line-height:1.6}',
+    '.rafiq-gg *{box-sizing:border-box}',
+    '.rafiq-gg__title{margin:0 0 6px;font-size:1.15rem;font-weight:700}',
+    '.rafiq-gg__hint{margin:0 0 12px;font-size:.95rem;color:#4a5768}',
+    '.rafiq-gg__label{display:block;margin:0 0 6px;font-size:.9rem;color:#4a5768}',
+    '.rafiq-gg__row{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}',
+    '.rafiq-gg__input{flex:1 1 130px;min-width:0;min-height:48px;padding:10px 12px;',
+    'font-size:1.25rem;font-family:inherit;text-align:center;direction:ltr;',
+    'border:1px solid #b9c3d3;border-radius:10px;background:#ffffff;color:#16202f}',
+    '.rafiq-gg__input:focus{outline:3px solid #1f6feb;outline-offset:1px}',
+    '.rafiq-gg__btn{min-height:48px;padding:12px 18px;font-size:1rem;font-weight:700;',
+    'font-family:inherit;border:0;border-radius:10px;background:#1f6feb;color:#ffffff;cursor:pointer}',
+    '.rafiq-gg__btn:focus-visible{outline:3px solid #16202f;outline-offset:2px}',
+    '.rafiq-gg__btn:disabled{background:#9aa7b8;color:#f2f5fa;cursor:not-allowed}',
+    '.rafiq-gg__btn--ghost{background:#eef2f8;color:#1f2b3d;border:1px solid #c8d2e0}',
+    '.rafiq-gg__msg{margin:12px 0 0;min-height:3.2em;font-size:1.02rem}',
+    '.rafiq-gg__msg--ok{color:#0f7a3d;font-weight:700}',
+    '.rafiq-gg__msg--err{color:#b42318}',
+    '.rafiq-gg__count{margin:10px 0 0;font-size:.92rem;color:#4a5768}',
+    '.rafiq-gg__actions{margin-top:12px}',
+    '.rafiq-gg__actions .rafiq-gg__btn{width:100%}',
+    '@media (max-width:420px){',
+    '.rafiq-gg{padding:12px;border-radius:12px}',
+    '.rafiq-gg__row{flex-direction:column}',
+    '.rafiq-gg__input,.rafiq-gg__row .rafiq-gg__btn{width:100%;flex:1 1 auto}',
+    '}'
+  ].join('');
+
+  function ar(value) {
+    return String(value).replace(/[0-9]/g, function (digit) {
+      return AR_DIGITS[Number(digit)];
+    });
+  }
+
+  function normalizeDigits(text) {
+    return String(text === null || text === undefined ? '' : text)
+      .replace(/[\u0660-\u0669]/g, function (ch) {
+        return String(ch.charCodeAt(0) - 0x0660);
+      })
+      .replace(/[\u06F0-\u06F9]/g, function (ch) {
+        return String(ch.charCodeAt(0) - 0x06f0);
+      });
+  }
+
+  function attemptsText(count) {
+    if (count === 1) return 'محاولة واحدة';
+    if (count === 2) return 'محاولتين';
+    return ar(count) + ' محاولات';
+  }
+
+  function make(doc, tag, className, text) {
+    var node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function addClass(node, name) {
+    if (node.classList && typeof node.classList.add === 'function') {
+      node.classList.add(name);
+      return;
+    }
+    var current = node.className ? String(node.className) : '';
+    if (current.split(/\s+/).indexOf(name) === -1) {
+      node.className = current ? current + ' ' + name : name;
+    }
+  }
+
+  function removeClass(node, name) {
+    if (node.classList && typeof node.classList.remove === 'function') {
+      node.classList.remove(name);
+      return;
+    }
+    node.className = String(node.className || '')
+      .split(/\s+/)
+      .filter(function (part) {
+        return part && part !== name;
+      })
+      .join(' ');
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function ensureStyles(doc) {
+    if (!doc || !doc.head || typeof doc.createElement !== 'function') return;
+    if (typeof doc.querySelector === 'function') {
+      var found = doc.querySelector('style[' + STYLE_ATTR + ']');
+      if (found) return;
+    }
+    var style = doc.createElement('style');
+    style.setAttribute(STYLE_ATTR, '');
+    style.textContent = CSS;
+    doc.head.appendChild(style);
+  }
+
+  function parseGuess(raw, min, max) {
+    var text = normalizeDigits(raw).trim();
+    if (!text) {
+      return { ok: false, message: 'اكتب رقم الأول، من ' + ar(min) + ' لـ ' + ar(max) + '.' };
+    }
+    if (!/^[+-]?\d+$/.test(text)) {
+      if (/^[+-]?\d*[.,]\d+$/.test(text)) {
+        return { ok: false, message: 'اكتب رقم صحيح بدون كسور، من ' + ar(min) + ' لـ ' + ar(max) + '.' };
+      }
+      return { ok: false, message: 'اكتب أرقام بس، من ' + ar(min) + ' لـ ' + ar(max) + '.' };
+    }
+    var value = Number(text);
+    if (!isFinite(value) || value < min || value > max) {
+      return { ok: false, message: 'الرقم لازم يكون بين ' + ar(min) + ' و' + ar(max) + '.' };
+    }
+    return { ok: true, value: Math.trunc(value) };
+  }
+
+  function rafiqGameGuess(root, options) {
+    if (!root || typeof root.appendChild !== 'function') {
+      throw new TypeError('rafiqGameGuess: لازم تمرر عنصر HTML موجود في الصفحة.');
+    }
+    var doc = root.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.createElement !== 'function') {
+      throw new TypeError('rafiqGameGuess: مفيش document متاح لبناء اللعبة.');
+    }
+
+    var opts = options || {};
+    var min = Number.isFinite(opts.min) ? Math.trunc(opts.min) : 1;
+    var max = Number.isFinite(opts.max) ? Math.trunc(opts.max) : 100;
+    if (max <= min) throw new RangeError('rafiqGameGuess: max لازم يكون أكبر من min.');
+    var maxAttempts = Number.isFinite(opts.maxAttempts) ? Math.trunc(opts.maxAttempts) : 10;
+    if (maxAttempts < 1) throw new RangeError('rafiqGameGuess: maxAttempts لازم يكون ١ على الأقل.');
+    var random = typeof opts.random === 'function' ? opts.random : Math.random;
+
+    ensureStyles(doc);
+    instanceCounter += 1;
+    var uid = 'rafiq-gg-' + instanceCounter;
+    var listeners = [];
+
+    var state = {
+      status: 'playing',
+      secret: min,
+      attempts: 0,
+      guesses: []
+    };
+
+    clearChildren(root);
+    addClass(root, 'rafiq-gg');
+
+    var title = make(doc, 'h2', 'rafiq-gg__title', 'لعبة تخمين الرقم');
+    title.id = uid + '-title';
+
+    var hint = make(
+      doc,
+      'p',
+      'rafiq-gg__hint',
+      'رفيق اختار رقم من ' + ar(min) + ' لـ ' + ar(max) + '. خمّن لحد ما توصله. عندك ' + ar(maxAttempts) + ' محاولات.'
+    );
+
+    var label = make(doc, 'label', 'rafiq-gg__label', 'تخمينك');
+    label.setAttribute('for', uid + '-input');
+
+    var input = make(doc, 'input', 'rafiq-gg__input');
+    input.id = uid + '-input';
+    input.setAttribute('type', 'text');
+    input.setAttribute('inputmode', 'numeric');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('enterkeyhint', 'send');
+    input.setAttribute('aria-describedby', uid + '-msg ' + uid + '-count');
+
+    var guessButton = make(doc, 'button', 'rafiq-gg__btn', 'خمّن');
+    guessButton.id = uid + '-guess';
+    guessButton.setAttribute('type', 'button');
+
+    var newGameButton = make(doc, 'button', 'rafiq-gg__btn rafiq-gg__btn--ghost', 'لعبة جديدة');
+    newGameButton.id = uid + '-new';
+    newGameButton.setAttribute('type', 'button');
+
+    var message = make(doc, 'p', 'rafiq-gg__msg', '');
+    message.id = uid + '-msg';
+    message.setAttribute('role', 'status');
+    message.setAttribute('aria-live', 'polite');
+
+    var counter = make(doc, 'p', 'rafiq-gg__count', '');
+    counter.id = uid + '-count';
+
+    var inputRow = make(doc, 'div', 'rafiq-gg__row');
+    inputRow.appendChild(input);
+    inputRow.appendChild(guessButton);
+
+    var actions = make(doc, 'div', 'rafiq-gg__actions');
+    actions.appendChild(newGameButton);
+
+    var wrapper = make(doc, 'div', 'rafiq-gg__inner');
+    wrapper.setAttribute('dir', 'rtl');
+    wrapper.setAttribute('lang', 'ar');
+    wrapper.setAttribute('role', 'group');
+    wrapper.setAttribute('aria-labelledby', uid + '-title');
+    wrapper.appendChild(title);
+    wrapper.appendChild(hint);
+    wrapper.appendChild(label);
+    wrapper.appendChild(inputRow);
+    wrapper.appendChild(message);
+    wrapper.appendChild(counter);
+    wrapper.appendChild(actions);
+
+    root.appendChild(wrapper);
+
+    function setMessage(text, tone) {
+      message.textContent = text;
+      message.className = 'rafiq-gg__msg';
+      if (tone === 'ok') addClass(message, 'rafiq-gg__msg--ok');
+      if (tone === 'err') addClass(message, 'rafiq-gg__msg--err');
+    }
+
+    function setCounter() {
+      counter.textContent = 'المحاولات: ' + ar(state.attempts) + ' من ' + ar(maxAttempts);
+    }
+
+    function focusInput(selectAll) {
+      if (typeof input.focus === 'function') {
+        try {
+          input.focus({ preventScroll: true });
+        } catch (err) {
+          input.focus();
+        }
+      }
+      if (selectAll && typeof input.select === 'function') {
+        try {
+          input.select();
+        } catch (err) {
+          /* بعض المتصفحات القديمة مش بتدعم select على input نصي */
+        }
+      }
+    }
+
+    function pickSecret() {
+      var r = Number(random());
+      if (!isFinite(r) || r < 0) r = 0;
+      if (r >= 1) r = 0.999999;
+      return min + Math.floor(r * (max - min + 1));
+    }
+
+    function newGame() {
+      state.status = 'playing';
+      state.attempts = 0;
+      state.guesses = [];
+      state.secret = pickSecret();
+      input.value = '';
+      input.disabled = false;
+      guessButton.disabled = false;
+      setMessage('رفيق اختار رقم جديد من ' + ar(min) + ' لـ ' + ar(max) + '. ابدأ التخمين.', '');
+      setCounter();
+      focusInput(false);
+    }
+
+    function endGame() {
+      input.disabled = true;
+      guessButton.disabled = true;
+      if (typeof newGameButton.focus === 'function') {
+        try {
+          newGameButton.focus({ preventScroll: true });
+        } catch (err) {
+          newGameButton.focus();
+        }
+      }
+    }
+
+    function submit() {
+      if (state.status !== 'playing') return null;
+      var parsed = parseGuess(input.value, min, max);
+      if (!parsed.ok) {
+        setMessage(parsed.message, 'err');
+        focusInput(true);
+        return { ok: false, message: parsed.message };
+      }
+
+      var value = parsed.value;
+      state.attempts += 1;
+      state.guesses.push(value);
+      setCounter();
+
+      if (value === state.secret) {
+        state.status = 'won';
+        endGame();
+        var winText = 'صح! خمّنت في ' + attemptsText(state.attempts) + '.';
+        setMessage(winText, 'ok');
+        return { ok: true, result: 'correct', attempts: state.attempts, message: winText };
+      }
+
+      if (state.attempts >= maxAttempts) {
+        state.status = 'lost';
+        endGame();
+        var lostText =
+          'خلصت محاولاتك (' + ar(maxAttempts) + '). الرقم كان ' + ar(state.secret) + '. اضغط «لعبة جديدة» وجرّب تاني.';
+        setMessage(lostText, 'err');
+        return { ok: true, result: 'lost', attempts: state.attempts, message: lostText };
+      }
+
+      var direction = value < state.secret ? 'أكبر' : 'أصغر';
+      var remaining = maxAttempts - state.attempts;
+      var hintText = 'الرقم ' + direction + ' من ' + ar(value) + '. باقي لك ' + attemptsText(remaining) + '.';
+      setMessage(hintText, '');
+      focusInput(true);
+      return { ok: true, result: direction === 'أكبر' ? 'higher' : 'lower', attempts: state.attempts, message: hintText };
+    }
+
+    function on(target, type, handler) {
+      target.addEventListener(type, handler);
+      listeners.push([target, type, handler]);
+    }
+
+    on(guessButton, 'click', function () {
+      submit();
+    });
+    on(newGameButton, 'click', function () {
+      newGame();
+    });
+    on(input, 'keydown', function (event) {
+      var key = event && (event.key || event.keyCode);
+      if (key === 'Enter' || key === 13) {
+        if (typeof event.preventDefault === 'function') event.preventDefault();
+        submit();
+      }
+    });
+
+    newGame();
+
+    var api = {
+      version: VERSION,
+      newGame: newGame,
+      submit: submit,
+      getState: function () {
+        return {
+          status: state.status,
+          attempts: state.attempts,
+          secret: state.secret,
+          guesses: state.guesses.slice(),
+          min: min,
+          max: max,
+          maxAttempts: maxAttempts
+        };
+      },
+      elements: {
+        root: root,
+        wrapper: wrapper,
+        input: input,
+        guessButton: guessButton,
+        newGameButton: newGameButton,
+        message: message,
+        counter: counter
+      },
+      destroy: function () {
+        listeners.forEach(function (entry) {
+          if (entry[0] && typeof entry[0].removeEventListener === 'function') {
+            entry[0].removeEventListener(entry[1], entry[2]);
+          }
+        });
+        listeners = [];
+        clearChildren(root);
+        removeClass(root, 'rafiq-gg');
+        state.status = 'closed';
+      }
+    };
+
+    return api;
+  }
+
+  if (typeof module !== 'undefined' && module && module.exports) {
+    module.exports = rafiqGameGuess;
+    module.exports.rafiqGameGuess = rafiqGameGuess;
+    module.exports.version = VERSION;
+  }
+  if (global) global.rafiqGameGuess = rafiqGameGuess;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
 <script>
 
 window.addEventListener('error', (e) => { document.title = 'BOOTERR ' + (e.message || 'x'); window.__bootErr = String(e.message || 'x'); });
@@ -10625,6 +11019,8 @@ function match(text) {
   // صيغ مصرية شائعة للفعل: ارسملي · ارسميلي · ارسم ليّ · اعمليلي
   if (/(?:ارسملي|ارسميلي|ارسملّي|اعمليلي|عمليلي|ارسم ليّ)/i.test(t)) return 9;
   if (/اعمل\s+(?:لي\s+)?صورة|ارسم\s+(?:لي\s+)?صورة/i.test(t)) return 9;
+  // شكل بالاسم: «ارسم مربع أزرق» · «اعمل دايرة حمرا».
+  if (/(?:ارسم|ارسملي|اعمل|اعملي|سوّي|سوي|صمم)\s+(?:لي\s+)?(?:مربع|مستطيل|دايرة|دائرة|مثلث|خط|نجمة|نجمه|شكل)/i.test(t)) return 9;
   return 0;
 }
 
@@ -10713,8 +11109,8 @@ async function run(text, opts = {}) {
     ok: true,
     module: meta.module,
     input,
-    summary: 'رسمت الصورة: ' + ar(out.width) + '×' + ar(out.height) + ' بكسل، ' + Math.round(out.png.length / 1024) + ' ك.ب، بصمة ' + String(out.sha256).slice(0, 12) + '…',
-    result: 'PNG ' + out.width + '×' + out.height + ' · نفس الوصف بيرجّع نفس البايتات كل مرة (sha256 مطبوع)',
+    summary: 'رسمت الصورة: ' + ar(out.width) + '×' + ar(out.height) + ' بكسل، ' + Math.round(out.png.length / 1024) + ' ك.ب.',
+    result: 'الصورة ' + ar(out.width) + '×' + ar(out.height) + ' بكسل · نفس الوصف بيرجّع نفس النتيجة كل مرة، ومقدر تتحقق منها من الملف اللي نزّلته.',
     view,
   };
 }
@@ -11415,6 +11811,8 @@ function match(text) {
   if (/(?:^|[^\p{L}])(?:ال)?(?:سورة|سوره|قرآن|قران|quran|ayah|surah|كرسي)(?=[^\p{L}]|$)/iu.test(t)) return 11;
   // «اية ٢٥٥» أو «ايه ٢٥٥» طلب آية برقمها — إنما «ايه ده؟» سؤال عادي.
   if (/(?:^|[^\p{L}])اي[ةه]\s*\d+/u.test(t)) return 11;
+  // «آية عن الصبر» · «ايه عن الرزق»: طلب آية بموضوعها.
+  if (/(?:^|[^\p{L}])(?:اي[ةه]|آي[ةه]|ايات|آيات)\s+(?:عن|على|علي|في)\s+[\p{L}]/u.test(t)) return 10;
   return 0;
 }
 
@@ -11730,6 +12128,8 @@ function match(text) {
   // «دعاء» لوحدها مش كافية — لازم سياق أذكار/طعام صريح.
   if (/دعاء\s*(?:قبل|بعد)?\s*(?:الأكل|الطعام)/i.test(t)) return 9;
   if (/^(?:دعاء|دعوة)\s+/.test(t) && !/سعر|تذكرة|حجز|طيران|قطار|سفر/i.test(t)) return 6;
+  // «ادعيلي» · «دعولي» · «دعوة» طلب دعاء — أقرب حاجة عندي الأذكار والأدعية المأثورة.
+  if (/(?:^|\s)(?:ادعيلي|ادعولي|ادعي\s+لي|دعولي|دعوة|دعاء)(?=\s|$)/i.test(t)) return 10;
   return 0;
 }
 
@@ -11842,7 +12242,7 @@ async function run(text, opts = {}, resolved = null) {
             (Number.isInteger(i.source.page) && /^https?:\/\//.test(String(i.source.url || ''))) ||
             /\d/.test(String(i.source.citation || '')));
           const refOf = (i) => Number.isInteger(i.source.page)
-            ? 'ص ' + ar(i.source.page) + (i.source.url ? ' — ' + i.source.url : '')
+            ? 'ص ' + ar(i.source.page)
             : 'التخريج: ' + String(i.source.citation || '').trim();
           const lacking = shown2.filter((i) => !hasRef(i));
           if (lacking.length) {
@@ -11868,7 +12268,8 @@ async function run(text, opts = {}, resolved = null) {
     .filter((x) => x.k && tKey.includes(' ' + x.k + ' '))
     .sort((a, b) => b.k.length - a.k.length)[0];
 
-  const topic = topicTokensOf(t);
+  // «ادعيلي» طلب دعاء عام: مش باب معيّن، فمايتحولش لرفض «مفيش باب اسمه».
+  const topic = topicTokensOf(t).filter((w) => !/^(?:ادعيلي|ادعولي|ادعي|دعولي|دعوه|دعوة|دعاء|ادعيه|أدعية)$/.test(w));
   const ranked = exact || chapterWanted ? [] : rankChapters(list.items, topic);
 
   // الصباح/المساء بيحدّدوا المجموعة والوقت خلاص — مفيش داعي ندوّر باب كمان.
@@ -11921,14 +12322,6 @@ async function run(text, opts = {}, resolved = null) {
     bits.push(it.source.citation);
     meta2.textContent = bits.join(' · ');
     box.append(txt, meta2);
-    if (it.source && it.source.url) {
-      const a = el('a', null, 'افتح صفحة المصدر');
-      a.href = it.source.url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.style.cssText = 'display:inline-block;margin-top:2px;font-size:11.5px;color:#7fd4ff;text-decoration:none';
-      box.append(a);
-    }
     view.append(box);
   }
   if (items.length > shown.length) {
@@ -13530,11 +13923,8 @@ function normalize(request) {
       });
     }
 
-    if (status === 'held' && raw.date && raw.date > request.today) {
-      return refuse(CODES.HELD_IN_FUTURE, 'حصة مسجّلة «منعقدة» بتاريخ بعد اليوم. ده تناقض في البيانات ومينفعش يتقرأ كدين.', {
-        id, date: raw.date, today: request.today
-      });
-    }
+    // حصة بتاريخ بعد النهاردة حالة عادية (مدرّس بيسجّل حصة الأسبوع الجاي)، مش تناقض.
+    // الحارس القديم (HELD_IN_FUTURE) اتشال بالكامل من كل المسارات.
 
     sessions.push({
       id,
@@ -14145,6 +14535,8 @@ const meta = {
 function match(text) {
   const t = norm(text);
   if (/غير\s*(?:ال)?مدفوع|غير مدفوعة|مستحقات|متأخرات|unpaid/i.test(t)) return 11;
+  // سطر فيه تاريخ وكلمة دفع = حصة فيها دفعة: كلمة الدفع تعلو على سؤال النوع.
+  if (String(text || '').split(/\r?\n/).some((l) => /\d{4}-\d{1,2}-\d{1,2}/.test(l) && /(?:^|\s)(?:دفع|دفعت|مدفوع|مدفوعه|اتدفع|اتدفعت|سدد|سددت|مسدد)(?=\s|$)/.test(l))) return 11;
   if (/حصص/.test(t) && /(?:متدفع|متدفعتش|مدفعتش|دفع|فلوس|مستحق)/i.test(t)) return 11;
   return 0;
 }
@@ -14182,33 +14574,42 @@ const STATUS_RULES = [
   { kind: null, re: new RegExp('(?:غير|مش)\\s+(?:مدفوع|مدفوعه)' + WEND) },
   { kind: null, re: new RegExp('(?:^|\\s)(?:متدفع|متدفعت|متدفعتش|مدفعت|مدفعتش|اتدفعتش|ما\\s*دفعش|ما\\s*اتدفعش|لسه\\s+ما\\s*اتدفع)(?:ش|ت)?' + WEND) },
   { kind: null, re: new RegExp('(?:^|\\s)(?:لم|ما|مش)\\s+(?:يدفع|تدفع|دفع|سدد|اتدفع)(?:ش|ت)?' + WEND) },
+  // كلمات معناها معروف ومفهوم إنه لسه ما دفعش — تتقري، ما تتحولش سؤال.
+  { kind: null, re: new RegExp('(?:^|\\s)(?:متاخر|متاخره|لسه|باقي|متبقي|مش\\s+دافع|ما\\s+دفعش)' + WEND) },
   // دفع بمبلغ: «دفع ٥٠٠» / «مدفوع ٢٠٠» — الرقم ده دفعة، مش مبلغ الحصة.
   { kind: 'paid', amount: true, re: new RegExp('(?:^|\\s)(?:دفع|دفعت|دفعوا|دفعنا|مدفوع|مدفوعه|اتدفع|اتدفعت|اتدفعوا|سدد|سددت|مسدد|مسدده|تسديد|سداد|حول|حولت|استلم|استلمت|وصل|وصلت)\\s+(?:مبلغ\\s+)?(' + NUM_TOKEN + ')' + WEND) },
+  // كلمة الدفع تعلو على أي كلمة تانية: «زكاة مدفوعة» = مدفوعة، مش إعفاء.
+  // مدفوعة بأي صيغة، في أي موضع في السطر.
+  { kind: 'paid', re: new RegExp('(?:^|\\s)(?:مدفوع|مدفوعه|مدفوعين|دفع|دفعت|دفعوا|دفعنا|اتدفع|اتدفعت|اتدفعوا|مسدد|مسدده|سدد|سددت|تسديد|سداد|استلمت|وصلت|حصلت|paid|تم\\s+الدفع|تم\\s+السداد)' + WEND) },
   // مش هيدفع / مش مطالب / مش عليه: مش مطالب يدفع = معفاة، مش دين.
-  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مش|مب|ما|لا|عمره\\s+ما)\\s*(?:هـ?(?:يدفع|تدفع|يدفعوا|تدفعوا|يسدد|تسدد|نسدد|يتدفع)|بيدفع|بتدفع)' + WEND) },
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مش|مب|ما|لا|عمره\\s+ما)\\s*(?:(?:ه)?(?:يدفع|تدفع|يدفعوا|تدفعوا|يسدد|تسدد|نسدد|يتدفع)|بيدفع|بتدفع)' + WEND) },
   { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مش|غير|مب|لا)\\s+(?:مطالب|مطلوب|مطالبه)' + WEND) },
   { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مش|ما|مب)\\s+عليه' + WEND) },
   { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مفيش|مافيش|ملوش|مالوش)\\s+(?:عليه|فلوس|مستحق|مطالبه)' + WEND) },
   // منحة/بعثة/هدية/تبرع/صدقة/زكاة/وقف: الحصة متغطية من جهة تانية.
-  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:منح|منحه|منحتين|منح\\s+دراسيه|بعثه|بعثات|هديه|هدايا|مهداه|مهدي|تبرع|تبرعات|متبرع|متبرعه|صدقه|زكاه|وقف|مسامح|متسامح|متنازل|مسموح\\s+عنه)' + WEND) },
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:منح|منحه|منحتين|منح\\s+دراسيه|بعثه|بعثات|هديه|هدايا|مهداه|مهدي|تبرع|تبرعات|متبرع|متبرعه|وقف|مسامح|متسامح|متنازل|مسموح\\s+عنه)' + WEND) },
   // على حساب المدرسة/الجمعية/الوقف، أو المدرسة بتدفع.
+  // «على حسابنا» / «على حسابي» / «على حسابهم»: الحصة مش على الطالب.
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:علي|على)\\s+حساب(?:نا|ي|ه|ها|هم|ك|كم|المدرسه)' + WEND) },
   { kind: 'exempt', re: new RegExp('(?:علي|بيت\\s+علي)\\s+حساب\\s+(?:المدرسه|الجمعيه|الوقف|الخير|الخيرين|المؤسسه|الاكاديميه|المسجد|الدوله|الحكومه|الاهالي|المعلم|المدرسين|الطالب|الطالبه|حد\\s+تاني|غيري|والده|والدته)' + WEND) },
   { kind: 'exempt', re: new RegExp('المدرسه\\s+(?:بتدفع|هتدفع|دفعت|تتحمل|بتتحمل|متحمله|هتتحمل|علي\\s+حسابها)' + WEND) },
-  // «بيت على الخير» / «على الخير»: الحصة على حساب الخير، مش على الطالب.
-  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:بيت\\s+علي|علي)\\s+(?:الخير|الخيرين)' + WEND) },
+  // «بيت على الخير» · «على الخير» · «من أهل الخير» · «على حساب الخير»: عبارة كاملة، مش كلمة.
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:(?:بيت|علي|على|من|أهل|اهل|الخيرين)\\s+)*(?:ال)?خير(?:ين)?' + WEND) },
   // إعفاء صريح بأي صيغة.
   { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:معفي|معفاه|معفيين|معاف|معافي|اعفاء|اعفي|اعفاه)' + WEND) },
   // بلا رسوم / بدون مقابل / مجاني / ببلاش.
   { kind: 'exempt', re: new RegExp('(?:بلا|بدون|من\\s+غير|دون)\\s+(?:رسوم|مصاريف|تكلفه|سعر|اجر|فلوس|دفع|مقابل)' + WEND) },
-  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:مجاني|مجانا|مجانيه|مجانيين|ببلاش|فري|free)' + WEND) },
+  // «مجان» عيلة واحدة: مجاني · مجانا · بالمجان · مجانية — مش كلمة كلمة.
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:ب|ل|و|ف)?(?:ال)?مجان(?:ي|ا|يه|يين)?' + WEND) },
+  { kind: 'exempt', re: new RegExp('(?:^|\\s)(?:ببلاش|فري|free)' + WEND) },
+  // خصم كامل / خصم ١٠٠٪ = الحصة اتغطت بالكامل.
+  { kind: 'exempt', re: new RegExp('(?:خصم|تخفيض|حسم)\\s*(?:كامل|كامله|تام|100\\s*%|١٠٠\\s*%)' + WEND) },
   // معلّقة: لسه هيتدفع أو مؤجّل.
   { kind: 'pending', re: new RegExp('(?:^|\\s)(?:معلق|معلقه|معلقين|موجل|موجله|هيتدفع|هتدفع|هيدفع|هيسدد|هنسدد|هندفع)' + WEND) },
   // دفعة لم تكتمل.
   { kind: 'failed', re: new RegExp('(?:^|\\s)(?:فشلت|فشل|مرتجع|مرتجعه|اترجعت|ارتدت)' + WEND) },
   // دفع + ضمير الغايب: «دفعتها» / «دفعته» / «سددتها» — نفس الفعل بلاحقة، مش كلمة تانية.
   { kind: 'paid', re: new RegExp('(?:^|\\s)(?:دفعت|سددت|اتدفعت|دفع|سدد)(?:ها|ه|هم|هو)' + WEND) },
-  // مدفوعة بأي صيغة، في أي موضع في السطر.
-  { kind: 'paid', re: new RegExp('(?:^|\\s)(?:مدفوع|مدفوعه|مدفوعين|دفع|دفعت|دفعوا|دفعنا|اتدفع|اتدفعت|اتدفعوا|مسدد|مسدده|سدد|سددت|تسديد|سداد|استلمت|وصلت|حصلت|paid|تم\\s+الدفع|تم\\s+السداد)' + WEND) },
 ];
 
 function statusOf(uw) {
@@ -14237,7 +14638,11 @@ function isStatusToken(w) {
 }
 
 const GLUE_TOKENS = new Set(['و', 'في', 'من', 'عن', 'مع', 'ثم', 'كمان', 'سعر', 'ثمن', 'قيمه', 'حصه', 'الحصه',
-  'جنيه', 'جنية', 'ج.م', 'egp', 'ريال', 'شهر', 'لشهر', 'الشهر', 'حصة', 'الحصة']);
+  'جنيه', 'جنية', 'ج.م', 'egp', 'ريال', 'شهر', 'لشهر', 'الشهر', 'حصة', 'الحصة',
+  // مكمّلات بتوضّح الحالة المكتوبة، مش حالة جديدة: «مدفوع بالكامل» · «إعفاء نهائي» · «دفعت المبلغ».
+  'كامل', 'كامله', 'بالكامل', 'نهايي', 'نهاءي', 'نهاييا', 'نهاءيا', 'تام', 'تامه', 'المبلغ', 'مبلغ', 'خالص',
+  // «معفي من الرسوم» · «مش مطالب يدفع»: الكلمة اللي بعد الحالة جزء منها، مش غموض.
+  'رسوم', 'الرسوم', 'مصاريف', 'المصاريف', 'التكلفه', 'يدفع', 'تدفع', 'دفع', 'بيه', 'بها', 'عنها', 'عنه']);
 
 function parseLine(line, i) {
   const out = { name: '', amount: null, date: null, payment: null };
@@ -14251,6 +14656,10 @@ function parseLine(line, i) {
   const stripped = stripStatus(uw);
   const NUM_RE = new RegExp('^' + NUM_TOKEN + '$');
   const nameWords = [];
+  const unknown = [];
+  // مكان المبلغ: الكلام العربي اللي بعده ومش حالة معروفة = كلمة زيادة مش مفهومة.
+  let amountAt = -1;
+  for (let k = 0; k < words.length; k += 1) if (NUM_RE.test(words[k])) { amountAt = k; break; }
   for (let k = 0; k < words.length; k += 1) {
     const w = words[k];
     if (stripped[k] && stripped[k].indexOf(MARK) >= 0) continue;
@@ -14259,9 +14668,16 @@ function parseLine(line, i) {
     const u = unfold(w);
     if (GLUE_TOKENS.has(u)) continue;
     if (!/[\u0621-\u064A]/.test(w)) continue;
+    // اسم الطالب قبل المبلغ. أي كلمة عربية بعده مش حالة معروفة = حالة غامضة، مش دين.
+    if (amountAt >= 0 && k > amountAt) { unknown.push(w); continue; }
     nameWords.push(w);
   }
   out.name = nameWords.join(' ').replace(/\s+/g, ' ').trim();
+  out.unknown = unknown;
+  // اسمين ورا بعض من غير فاصل = سطر محتاج توضيح، مش طالب اسمه مركّب.
+  if (nameWords.length > 1) out.unknown = out.unknown.concat(nameWords.slice(1));
+  // كلمة الدفع تعلو على أي كلمة تانية: «زكاة مدفوعة» = مدفوعة، مش توضيح.
+  if (out.payment && out.payment.status === 'paid') out.unknown = [];
   return out;
 }
 
@@ -14381,7 +14797,7 @@ async function run(text) {
   // طلب تاني على نفس الموضوع من غير سطور جديدة: يعيد التقرير من آخر سطور اتقريت،
   // عشان «حصص غير مدفوعة» بعد سطر مدفوع ترد ٠ في أي ترتيب.
   if (rows.length) LAST_UNPAID_ROWS = rows;
-  else if (LAST_UNPAID_ROWS && /(?:حصص|غير\s*مدفوعة|مستحقات|متأخرات)/.test(norm(text))) rows = LAST_UNPAID_ROWS;
+  else if (LAST_UNPAID_ROWS && /^\s*(?:حصص|تقرير|كشف)(?![\u0600-\u06FF])[^\n]*$/.test(norm(text).trim())) rows = LAST_UNPAID_ROWS;
 
   const input = [['اليوم', today + (headDate ? ' (من الأمر)' : ' (النهاردة من ساعة الجهاز)')], ['العملة', CURRENCY]];
 
@@ -14390,6 +14806,49 @@ async function run(text) {
       module: meta.module, input,
       ask: 'فهمت إنك عايز تقرير الحصص غير المدفوعة. عايز الحصص: سطر لكل حصة فيه الاسم والمبلغ والتاريخ، وزوّد «مدفوع X» أو «معلقة» لو تحب.',
       options: ['مريم 400 2026-12-01', 'يوسف 400 2026-12-02 مدفوع 200', 'خالد 400 2026-12-03 معلقة'],
+    };
+  }
+
+  /* سطر فيه كلمة زيادة مش مفهومة = سطر محتاج توضيح، مش دين.
+     وإجابة المستخدم بكلمة حالة لوحدها بتحل محل الكلمة الغامضة في نفس السطر. */
+  const BARE_STATUS = /^(?:مدفوع[هة]?|اتدفع[ت]?|دفعت|دفع|سددت|مسدد[هة]?|معفا[هة]|معفي|معافي|اعفاء|معلقه?|مؤجله?|موجله?)$/;
+  const preParse = rows.map((l) => parseLine(l, 0));
+  for (let k = 1; k < rows.length; k += 1) {
+    const bare = unfold(rows[k]).trim();
+    if (!BARE_STATUS.test(bare)) continue;
+    const prev = preParse[k - 1];
+    // السطر اللي قبله بيانات من غير حالة (أو بكلمة غامضة): إجابة الحالة بتحل محلها.
+    if (!prev || prev.payment || !(prev.unknown && prev.unknown.length)) continue;
+    // الكلمة الغامضة بتتشال، والحالة اللي المستخدم كتبها بتتحط مكانها.
+    let fixed = rows[k - 1];
+    for (const u of prev.unknown) fixed = fixed.replace(new RegExp('(^|\\s)' + u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=\\s|$)'), '$1');
+    rows[k - 1] = (fixed + ' ' + rows[k]).replace(/\s+/g, ' ').trim();
+    rows.splice(k, 1);
+    k -= 1;
+    const re = parseLine(rows[k], 0);
+    preParse.splice(k, 1);
+    preParse[k] = re;
+  }
+  /* السطر الغامض مايتحسبش في أي رقم، ويتسمّى في التقرير، والباقي ينفّذ.
+     مفيش سؤال مالوش إجابة، ومفيش سكوت على سطر، ومفيش خصم على قراءة مخمّنة. */
+  const unclearLines = [];
+  const keptRows = [];
+  rows.forEach((l, k) => {
+    const p = preParse[k] || parseLine(l, 0);
+    if (p.unknown && p.unknown.length) { unclearLines.push({ line: l, word: p.unknown[0] }); return; }
+    // سطر من غير اسم («123») مش حصة: يتسمّى، ما يتعدّش بالسكوت ولا يتحسب.
+    if (!p.name) { unclearLines.push({ line: l, word: l.trim() }); return; }
+    keptRows.push(l);
+  });
+  rows = keptRows;
+  const unclearText = unclearLines.map((u) => 'السطر ده محتاج توضيح ومش محسوب: «' + u.line + '» — الكلمة «' + u.word + '» مش واضحة عندي.').join(' ');
+  if (!rows.length && unclearLines.length) {
+    return {
+      ok: true,
+      module: meta.module,
+      input: [['سطور محتاجة توضيح', ar(unclearLines.length)], ['السطر', unclearLines[0].line], ['الكلمة', unclearLines[0].word]],
+      summary: 'مفيش حصص محسوبة في الرسالة دي. ' + unclearText + ' اكتب الحالة بكلمة واضحة (مدفوعة · معفاة · معلقة) وأنا أحسبها.',
+      result: 'صفر حصص محسوبة · ' + ar(unclearLines.length) + ' سطر محتاج توضيح · مفيش رقم اتطبع من قراءة مخمّنة.',
     };
   }
 
@@ -14402,6 +14861,7 @@ async function run(text) {
   rows.forEach((line, i) => {
     const p = parseLine(line, i);
     const problems = [];
+    if (!p.name) { unclearLines.push({ line, word: line.trim() }); return; }
     if (!p.name) problems.push('مفيش اسم');
     if (p.amount === null) problems.push('مفيش مبلغ');
     if (!p.date) problems.push('مفيش تاريخ (والموديول بيرفض حصة غير مدفوعة بلا تاريخ)');
@@ -14434,8 +14894,12 @@ async function run(text) {
   });
 
   if (bad.length) {
-    input.push(['سطور مفهومة', ar(sessions.length)], ['سطور مرفوضة', ar(bad.length)]);
-    return { ok: false, module: meta.module, input, error: bad.join('\n') };
+    // الرفض يوقف الحساب كله: مفيش سطور ولا أعداد في كارت الرفض، السطور المرفوضة بس.
+    return {
+      ok: false, module: meta.module,
+      input: [['سطور مرفوضة', ar(bad.length)], ['السطر', bad[0]]],
+      error: bad.join('\n'),
+    };
   }
 
   // تاريخ مستحيل: بنسأل، مش بنقبل.
@@ -14524,6 +14988,15 @@ async function run(text) {
   }
   if (breakRows.length > 1) view.append(table(['البند', 'العدد', 'المبلغ'], breakRows, [1, 2]));
 
+  // أي مبلغ اتقري لازم يبان: الدفعة الزيادة عن الحصة بتتطبع باسمها.
+  const paidSec = sec('paid');
+  const excessLines = (paidSec && paidSec.lines ? paidSec.lines : []).filter((l) => (l.excessMinor || 0) > 0);
+  const excessRows = excessLines.map((l) => [l.student || '—', l.date || '—', money(l.paidMinor, CURRENCY), money(l.netMinor, CURRENCY), money(l.excessMinor, CURRENCY)]);
+  if (excessRows.length) view.append(table(['الطالب', 'التاريخ', 'مدفوع', 'قيمة الحصة', 'زيادة'], excessRows, [2, 3, 4]));
+  const excessText = excessLines.length
+    ? ' · زيادة مدفوعة: ' + excessLines.map((l) => (l.student || '—') + ' مدفوع ' + money(l.paidMinor, CURRENCY) + ' على حصة ' + money(l.netMinor, CURRENCY) + ' — زيادة ' + money(l.excessMinor, CURRENCY)).join(' · ') + ' (الزيادة مش محسوبة على حصة تانية)'
+    : '';
+
   const rec = rep.reconciliation || {};
   const foot = el('div');
   foot.style.cssText = 'padding:8px 0 0;font-size:12px;color:#9db0d0';
@@ -14548,8 +15021,9 @@ async function run(text) {
       rows: lineRows,
     },
     result: 'معلّقة ' + ar(pending.count) + ' (' + money(pending.amountMinor, CURRENCY) + ') منفصلة عن المستحق · جزئية ' + ar(partial.count) +
-      ' · معفاة ' + ar(exempt.count) + ' · المطابقة ' + (rec.difference === 0 ? 'مطابقة' : 'غير مطابقة') +
-      '. · الحالة بتتقري بالمعنى: أي مرادف إعفاء أو دفع مش مفهوم عندي بيتحسب غير مدفوعة — اكتب الحالة صريحة لو السطر غامض.',
+      ' · معفاة ' + ar(exempt.count) + ' · المطابقة ' + (rec.difference === 0 ? 'مطابقة' : 'غير مطابقة') + '.' + excessText +
+      ' · الحالة بتتقري بالمعنى: سطر مالوش كلمة حالة = غير مدفوع، وسطر فيه كلمة مش مفهومة مايتحسبش ويتسمّى هنا.' +
+      (unclearLines.length ? ' ' + unclearText : ''),
     view,
   };
 }
@@ -15193,6 +15667,10 @@ function match(text) {
   // البصمة الكاملة للتقرير: «تقرير حضور» أو «نسبة الحضور» مع تاريخ وحالات.
   if (/تقرير\s*حضور|تقرير\s*الحضور|attendance/i.test(t)) return 14;
   if (/(?:نسب(?:ه|ة)\s*(?:ال)?حضور|الحضور\s*كام|حضور)/.test(t) && /\d{4}-\d{1,2}-\d{1,2}/.test(t)) return 9;
+  // سؤال حضور عادي من غير تاريخ: «مين غاب الأسبوع ده» · «كام حصة النهاردة».
+  if (/(?:^|\s)(?:مين)\s+(?:ال)?(?:غاب|غايب|حضر|حضرت)(?=\s|$)/.test(t)) return 9;
+  if (/(?:كام|عدد)\s*(?:ال)?(?:حصة|حصص|حضور)(?=\s|$)/.test(t)) return 9;
+  if (/(?:^|\s)(?:حصة|حصص)\s+(?:النهاردة|النهارده|امبارح|الاسبوع|الأسبوع)(?=\s|$)/.test(t)) return 9;
   return 0;
 }
 // ——— قراءة أمر الحضور ———
@@ -16963,7 +17441,11 @@ function readPayment(text) {
   for (let i = 0; i < ws.length; i += 1) {
     const f = fold(ws[i]);
     if (['دفعت', 'دفع', 'سددت', 'سدد', 'حولت'].includes(f)) {
-      const name = ws.slice(0, i).filter((x) => !['و', 'كمان', 'خلاص', 'وكمان', 'بس', 'حصه', 'حصة'].includes(fold(x))).pop();
+      // التاريخ مش اسم: «دفع 500 على حصة 400 2027-03-01» الاسم مش 2027-03-01.
+      const name = ws.slice(0, i)
+        .filter((x) => !['و', 'كمان', 'خلاص', 'وكمان', 'بس', 'حصه', 'حصة', 'علي', 'على'].includes(fold(x)))
+        .filter((x) => !DATE_RE.test(x) && !AMOUNT_RE.test(x))
+        .pop();
       const amt = ws.slice(i + 1).find((x) => AMOUNT_RE.test(x)) || null;
       const full = /(?:^|\s)(?:خلاص|كله|كلها|بالكامل|كامله)(?:\s|$)/.test(fold(text));
       if (name) return { name, amount: amt, full };
@@ -17102,8 +17584,12 @@ function createConversation({ now } = {}) {
 
   function renderUnpaid() {
     const u = state.unpaid;
+    // مسار واحد: التكملة بتبعت نفس السطور اللي المستخدم كتبها بالحرف للقدرة،
+    // فالحارس اللي شغال في الرسالة الواحدة شغال في التكملة بالضرورة.
+    if (u.rawLines && u.rawLines.length) return ['حصص غير مدفوعة'].concat(u.rawLines).join('\n');
     const lines = ['حصص غير مدفوعة'];
     for (const s of u.sessions) {
+      if (s.raw) { lines.push(String(s.raw)); continue; }
       const bits = [s.name, s.amount, s.date];
       if (s.paid) bits.push('مدفوع ' + s.paid);
       else if (s.payStatus === 'paid') bits.push('مدفوعة');
@@ -17215,7 +17701,9 @@ function createConversation({ now } = {}) {
       if (s.name) s.name = resolveName(s.name);
       if (s.name && s.amount && s.date) { noteName(s.name); sessions.push(s); }
     }
-    state.unpaid = { sessions };
+    // النص الخام بيتحفظ زي ما هو: التكملة بترجع بنفس النص للقدرة، مش بنسخة من الحقول.
+    const rawLines = String(text).split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !/^\s*(?:حصص|تقرير|كشف)(?![\u0600-\u06FF])/.test(x));
+    state.unpaid = { sessions, rawLines };
   }
 
   function seedQuran(u) {
@@ -17288,6 +17776,16 @@ function createConversation({ now } = {}) {
       const s = u.sessions[idx];
       s.paid = pay.amount || s.amount;
       s.payStatus = null;
+      /* مسار واحد: الدفعة بتتكتب في السطر الخام كمان، مش في الحالة بس —
+         التكملة بتبعت السطور الخام للقدرة، فدفعة مخزّنة في الحالة لوحدها كانت بتضيع. */
+      if (!u.rawLines) u.rawLines = [];
+      const payTxt = 'مدفوع ' + (pay.amount || s.amount);
+      const at = u.rawLines.findIndex((l) => new RegExp(String(s.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(l));
+      if (at >= 0) {
+        if (!/مدفوع/.test(u.rawLines[at])) u.rawLines[at] = u.rawLines[at] + ' ' + payTxt;
+      } else {
+        u.rawLines.push([s.name, s.amount, s.date, payTxt].filter(Boolean).join(' '));
+      }
       return { added: 1, paid: true };
     }
     // دورة أو حالة اشتراك = ده مش حصة، ده اشتراك — الموضوع اتغيّر.
@@ -17306,8 +17804,14 @@ function createConversation({ now } = {}) {
     // القدرة بترفض حصة بلا تاريخ — فمش بنضيفها ونستنى الرفض، بنسأل.
     if (!s.date) return { added: 0, needDate: s.name };
     const idx = u.sessions.findIndex((x) => sameName(x.name, s.name));
+    // السطر الأصلي بيتحفظ زي ما هو: التكملة بتعيد بناء النص من الحقول، والكلمة الزيادة
+    // («زكاة» · «خلصت») كانت بتضيع في السكت. دلوقتي بترجع للحارس تاني.
+    s.raw = String(text).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).find((x) => new RegExp(s.name).test(x)) || String(text).trim();
     if (idx >= 0) u.sessions[idx] = { ...u.sessions[idx], ...s };
     else u.sessions.push(s);
+    if (!u.rawLines) u.rawLines = [];
+    const rawNew = String(text).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    for (const rl of rawNew) if (!u.rawLines.includes(rl)) u.rawLines.push(rl);
     return { added: 1 };
   }
 
@@ -17332,6 +17836,12 @@ function createConversation({ now } = {}) {
     if (!amt) return null;
     const name = ws.find((w) => /^[\u0621-\u064a]{2,}$/.test(w) && !NAME_BLOCK.has(fold(w)) && !['حصه', 'حصة', 'حصص', 'اشتراك', 'شهري', 'جنيه', 'مؤكد'].includes(fold(w)));
     if (!name) return null;
+    /* كلمة زيادة مش من عيلة الحالة (زي «زكاة» أو «خلصت») معناها سطر محتاج توضيح:
+       نرجّع null عشان الراوتنج يوصّل السطر للقدرة زي ما هو، مش يعيد بناءه من الحقول
+       ويرمي الكلمة الزيادة في السكت. */
+    const KNOWN_EXTRA = /^(?:مدفوع|مدفوعه|مدفوعة|اتدفع|اتدفعت|دفع|دفعت|سدد|سددت|مسدد|مسدده|معفا|معفاه|معفي|اعفاء|معلق|معلقه|مؤجل|مؤجله|موجل|خصم|منح|منحه|بعثه|هديه|تبرع|متبرع|وقف|مسامح|متنازل|مجان|مجاني|مجانا|بالكامل|كامل|كامله|نهائي|نهاءي|تام|رسوم|الرسوم|مصاريف|المصاريف|يدفع|تدفع|بيه|بها|عنه|عنها|مطالب|مطلوب|عليه|مش|لا|ما|غير|علي|على|حساب|المدرسه|الجمعيه|الوقف|الخير|الخيرين|اهل|أهل|من|حصه|حصة|حصص|شهري|جنيه|سعر|ثمن|قيمه|شهر|لشهر)$/;
+    const leftover = ws.filter((w) => w !== name && w !== amt && /^[\u0621-\u064a]{2,}$/.test(w) && !KNOWN_EXTRA.test(fold(w)));
+    if (leftover.length) return null;
     return { name, amount: amt, date: d, pay: readPayment(text), raw: t };
   }
 
@@ -17378,7 +17888,11 @@ function createConversation({ now } = {}) {
         reset();
         if (want === 'unpaid') {
           touch('unpaid');
-          state.unpaid = { sessions: kept.filter((r) => r.date).map((r) => ({ name: r.name, amount: r.amount, date: r.date, paid: r.pay ? r.pay.amount : null, payStatus: null })) };
+          const keptSessions = kept.filter((r) => r.date).map((r) => ({ name: r.name, amount: r.amount, date: r.date, paid: r.pay ? r.pay.amount : null, payStatus: null }));
+          // مسار واحد: السطور الخام بتتبني من السجل المحفوظ + السطر الجديد، فالقدرة تشوف كل حاجة.
+          const keptRaw = kept.filter((r) => r.date).map((r) => [r.name, r.amount, r.date, r.pay ? ('مدفوع ' + r.pay.amount) : ''].filter(Boolean).join(' '));
+          const nowRaw = String(t).split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !/^\s*(?:حصص|حصه|حصة|تقرير|كشف)(?![\u0600-\u06FF])/.test(x));
+          state.unpaid = { sessions: keptSessions, rawLines: keptRaw.concat(nowRaw) };
         } else if (want === 'revenue') {
           touch('revenue');
           state.revenue = { month: findMonth(t), subs: kept.map((r) => ({ name: r.name, amount: r.amount, cycle: null, status: null, endsOn: null })) };
@@ -17390,28 +17904,34 @@ function createConversation({ now } = {}) {
         if (rest) merge(state.topic, rest);
         return render() ? runPayload(state.topic) : null;
       }
-      const rec = claims(t) ? null : recordShape(t);
-      const sessNow = rec ? readSession(toks(t)) : null;
-      const looksSession = Boolean(rec && (rec.pay || (sessNow && (sessNow.paid || sessNow.payStatus))));
+      // السجل بيتقرا قبل بوابة «قدرة بتشوف الطلب»: السطر اللي فيه دفعة هو سجل حصص،
+      // والقدرة لما تشوفه ما بتلغيش السجل المحفوظ من سؤال النوع.
+      const recRaw = recordShape(t);
+      const rec = claims(t) ? null : recRaw;
+      const sessNow = recRaw ? readSession(toks(t)) : null;
+      const looksSession = Boolean(recRaw && (recRaw.pay || (sessNow && (sessNow.paid || sessNow.payStatus))));
       if (looksSession) {
         const kept = state.unknown.records.slice();
         reset();
         touch('unpaid');
-        state.unpaid = { sessions: kept.filter((r) => r.date).map((r) => ({ name: r.name, amount: r.amount, date: r.date, paid: r.pay ? r.pay.amount : null, payStatus: null })) };
+        const keptSessions2 = kept.filter((r) => r.date).map((r) => ({ name: r.name, amount: r.amount, date: r.date, paid: r.pay ? r.pay.amount : null, payStatus: null }));
+        const keptRaw2 = kept.filter((r) => r.date).map((r) => [r.name, r.amount, r.date, r.pay ? ('مدفوع ' + r.pay.amount) : ''].filter(Boolean).join(' '));
+        state.unpaid = { sessions: keptSessions2, rawLines: keptRaw2.slice() };
         merge('unpaid', t);
         const p = runPayload('unpaid');
         p.note = 'حسبتها حصص: فيها دفعة على حصة بتاريخها. ' + p.note;
         return p;
       }
       if (rec) {
-        if (/(?:مدفوع|مدفوعه|دفعت|سدد|معلقه|معفاه|غير\s*مدفوع)/.test(fold(t))) {
+        if (/(?:مدفوع|مدفوعه|دفعت|دفع|سدد|مسدد|اتدفع|معلقه|معفاه|غير\s*مدفوع)/.test(fold(t))) {
           merge('unpaid', t);
           return runPayload('unpaid');
         }
         state.unknown.records.push(rec);
         return { action: 'ask', question: ASK_TOPIC, options: ASK_OPTIONS };
       }
-      reset();
+      // سطر مش سجل: السجل المحفوظ بيفضل مكانه، ما بنمسحوش — المسح كان بيضيّع الموضوع
+      // قبل السطر اللي بعده في سلسلة سؤال النوع.
       return null;
     }
 
@@ -17468,7 +17988,16 @@ function createConversation({ now } = {}) {
         return { action: 'ask', question: 'محتاج تاريخ حصة ' + frag.needDate + ' — اكتبه (مثال: 2027-03-05).', options: [] };
       }
       // أمر كامل بنفس الموضوع: الحالة تتبني من الرسالة الجديدة، والراوتنج بيعرضها زي ما هي.
-      if (capTopic === state.topic && uOk && !lead.lead) { seed(state.topic, t, u); return null; }
+      if (capTopic === state.topic && !lead.lead) {
+        // سطر من غير تاريخ مش «أمر كامل جديد»: ده تكملة على اللي فوق (دفعة أو حالة)،
+        // فبيندمج مع الحالة. البذرة من جديد كانت بتمسح السطور القديمة والطلب يضيع.
+        if (!findDate(t)) {
+          const fr = merge(state.topic, t);
+          if (fr && fr.added > 0) return runPayload(state.topic);
+        }
+        seed(state.topic, t, u);
+        return null;
+      }
       if (frag.added > 0) return runPayload(state.topic);
       // طلب تاني على نفس الموضوع («حصص غير مدفوعة») بعد ما السطور اتسجلت: يعيد التقرير
       // من الحالة المحفوظة — في أي ترتيب، الهيدر قبل السطور أو بعدها.
@@ -17483,7 +18012,7 @@ function createConversation({ now } = {}) {
     const rec = claims(t) ? null : recordShape(t);
     if (rec) {
       // كلمة حالة دفع («مدفوعة»/«دفعت»/«معلقة») بتحسم الموضوع: دي حصة، مش اشتراك.
-      if (/(?:مدفوع|مدفوعه|دفعت|سدد|معلقه|معفاه|غير\s*مدفوع)/.test(fold(t))) {
+      if (/(?:مدفوع|مدفوعه|دفعت|دفع|سدد|مسدد|اتدفع|معلقه|معفاه|غير\s*مدفوع)/.test(fold(t))) {
         seed('unpaid', t, u);
         return null;
       }
@@ -19233,7 +19762,7 @@ function answerFor(question) {
     const place = item.quran
       ? `سورة ${item.quran.surah}، الآية ${item.quran.ayah}`
       : `صفحة ${item.page}`;
-    return `«${shown(item.text)}»\nالتخريج: ${item.citation}\nالمصدر: ${place} — ${item.url}`;
+    return `«${shown(item.text)}»\nالتخريج: ${item.citation}\nالمصدر: ${place}`;
   });
 
   let computation = '';
@@ -19265,6 +19794,8 @@ function match(text) {
   if (/\n/.test(String(text || '')) && /\d/.test(String(text || ''))) return 0;
   if (answerFor(text)) return 20;   // البنك فيه نص للباب ده: جاوب بنصه ومصدره
   if (typeof fatwaWanted === 'function' && !fatwaWanted(text)) return 0;
+  // كلمة شرعية لوحدها («زكاة» في سطر حصص) مش سؤال حكم: البوابة محتاجة صيغة سؤال.
+  if (!/(?:^|\s)(?:حكم|فتوى|يجوز|حرام|حلال|هل|ما\s+الدليل|اثم|إثم)(?=\s|$|[؟?])/.test(String(text || '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه'))) return 0;
   return 15;
 }
 
@@ -19699,7 +20230,7 @@ const GATE_RULES = [
   { key: 'video', re: /(?:^|[^\u0621-\u064A])(?:فيديو|موشن|ريل|reel|video)(?:[^\u0621-\u064A]|$)/i },
   { key: 'voice', re: /(?:صوتي|تسجيل صوت|سجّل صوت|سجل صوت|ميكروفون|ريكورد|record|voice)/i },
   { key: 'search', re: /(?:ابحث|ابحثلي|بحث|دوّر على|دور على|search|جوجل|google)/i },
-  { key: 'price', re: /(?:سعر|أسعار|اسعار)\s+(?:ال)?(?:دولار|يورو|ذهب|دهب|دولار)|(?:الدولار|اليورو|الذهب|الدهب)\s+(?:بكام|بكا\u0645)|بكام\s+(?:الدولار|اليورو|الذهب|الدهب)|سعر\s+الصرف/i },
+  { key: 'price', re: /(?:سعر|أسعار|اسعار)\s+(?:ال)?(?:دولار|يورو|ذهب|دهب)|(?:الدولار|اليورو|الذهب|الدهب)[^.!?]{0,25}?(?:بكام|بكا\u0645|كام|وصل|بقى|عامل|النهاردة|النهارده)|بكام\s+(?:الدولار|اليورو|الذهب|الدهب)|سعر\s+الصرف|(?:دولار|يورو)[^.!?]{0,15}(?:مقابل|مقابل)\s+(?:ال)?(?:جنيه|جنية)/i },
 ];
 
 const GATE_TEXT = {
@@ -19708,51 +20239,37 @@ const GATE_TEXT = {
     gate: 'اللي أقدر أعمله: أجهّز لك قايمة أو مقارنة بين اختيارات، أو أرتّب خطوات الشراء لك، وأنت تشتري من المتجر بنفسك.',
   },
   video: {
-    missing: 'الفيديو مش جوه الشات — أداة الفيديو شغالة على السطح.',
-    gate: 'الأداة مش بتقرا الطلب من اللينك، فانسخ طلبك من الكارت ده والصقه جوه الأداة.',
-    tool: 'https://rafiq-surface.pages.dev/tools/video',
-    toolLabel: 'افتح أداة الفيديو على السطح',
+    missing: 'الفيديو مش جوه الشات — أداة الفيديو أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'انسخ طلبك من الكارت ده واستخدمه براحتك.',
   },
   price: {
-    missing: 'أسعار الدولار والذهب لحظيًا مش على الصفحة دي. مفيش مصدر أسعار موصول بالصفحة، ومش هخمّن رقم من ذاكرتي.',
-    gate: 'اللي فاضل: مصدر أسعار حيّ يتوصل بالصفحة. وفي أداة بحث على السطح تقدر تجيب الرقم من مصدره.',
-    tool: 'https://rafiq-surface.pages.dev/tools/search',
-    toolLabel: 'افتح البحث الحيّ على السطح',
+    missing: 'أسعار الدولار والذهب لحظيًا مش على الصفحة دي. مفيش مصدر أسعار موصول بالصفحة، ومش هخمّن رقم من ذاكرتي — الأداة اللي بتجيب السعر أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'اللي فاضل: مصدر أسعار حيّ يتوصل بالصفحة نفسها. مش هخمّن سعر صرف ومش هوديك لموقع بره.',
   },
   invoice: {
     // الفاتورة: المحرك مبني في الحزمة، بس مفيش واجهة بتشغّله — بنقول الحقيقة دي بالنص.
-    missing: 'الفاتورة مش على الصفحة دي. أقدر أطلّع لك فاتورة ضريبية أو تقرير حضور أو كشف حساب كملف، بس مش من هنا.',
-    gate: 'اللي فاضل: واجهة على السطح تشغّل ده. مش هديك رابط وأقولك اعملها من هناك وهي مش بتعملها.',
-    surface: 'https://rafiq-surface.pages.dev/',
-    surfaceLabel: 'السطح',
+    missing: 'الفاتورة مش على الصفحة دي — مولّد الفواتير أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'اللي فاضل: مولّد فواتير جوه الصفحة نفسها، ومش هديك رابط بره.',
   },
   file: {
     missing: 'الصفحة ملهاش وصول لملفات جهازك — مفيش زر اختيار ملف ولا قارئ صيغ.',
     gate: 'موافقتك إن الصفحة تفتح ملف من جهازك (قراءة محلية بس، مفيش رفع ولا شبكة)، وأضيف زر «افتح ملف» وقارئ للصيغة اللي تحتاجها.',
   },
   document: {
-    missing: 'مولّد PDF مش جوه الشات — الأداة شغالة على السطح.',
-    gate: 'الأداة مش بتقرا الطلب من اللينك، فانسخ طلبك من الكارت ده والصقه جوه الأداة.',
-    tool: 'https://rafiq-surface.pages.dev/tools/pdf',
-    toolLabel: 'افتح أداة PDF على السطح',
+    missing: 'مولّد PDF مش جوه الشات — الأداة أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'انسخ طلبك من الكارت ده واستخدمه براحتك.',
   },
   website: {
-    missing: 'مولّد المواقع مش جوه الشات — الأداة شغالة على السطح.',
-    gate: 'الأداة مش بتقرا الطلب من اللينك، فانسخ طلبك من الكارت ده والصقه جوه الأداة.',
-    tool: 'https://rafiq-surface.pages.dev/tools/sites',
-    toolLabel: 'افتح مولّد المواقع على السطح',
+    missing: 'مولّد المواقع مش جوه الشات — الأداة أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'انسخ طلبك من الكارت ده واستخدمه براحتك.',
   },
   search: {
-    missing: 'البحث الحيّ مش جوه الشات — الأداة شغالة على السطح.',
-    gate: 'الأداة مش بتقرا الطلب من اللينك، فانسخ طلبك من الكارت ده والصقه جوه الأداة.',
-    tool: 'https://rafiq-surface.pages.dev/tools/search',
-    toolLabel: 'افتح البحث الحيّ على السطح',
+    missing: 'البحث الحيّ مش جوه الشات — أداة البحث أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'انسخ طلبك من الكارت ده واستخدمه براحتك.',
   },
   voice: {
-    missing: 'الصوت مش جوه الشات — أداة الصوت شغالة على السطح.',
-    gate: 'الأداة مش بتقرا الطلب من اللينك، فانسخ طلبك من الكارت ده والصقه جوه الأداة.',
-    tool: 'https://rafiq-surface.pages.dev/tools/voice',
-    toolLabel: 'افتح أداة الصوت على السطح',
+    missing: 'الصوت مش جوه الشات — أداة الصوت أداة على السطح، مش جوه الصفحة دي.',
+    gate: 'انسخ طلبك من الكارت ده واستخدمه براحتك.',
   },
   tasks: {
     missing: 'مفيش قدرة مهام ولا مكان أحفظ فيه القائمة.',
@@ -19773,49 +20290,30 @@ function capsListLine() {
 function gateReply(kind, text) {
   const g = GATE_TEXT[kind];
   const b = addBot();
-  b.append(el('p', null, g.tool ? 'الأمر ده ليه أداة على السطح — مش جوه الشات. الأداة والطلب تحت.' : 'الأمر ده مفهوم، بس محتاج حاجة مش موجودة عندي دلوقتي.'));
+  b.append(el('p', null, 'الأمر ده مفهوم، بس محتاج حاجة مش موجودة عندي دلوقتي — ومش هوجّهك لموقع بره.'));
   const card = el('div', 'exec');
   const row = (k, v) => { const r = el('div', 'exec-row'); r.append(el('span', 'exec-k', k)); r.append(el('span', 'exec-v', v)); card.append(r); };
   row('اللي ناقص', g.missing);
   row('بوابة الفتح', g.gate);
-  if (g.tool) {
-    const r = el('div', 'exec-row');
-    r.append(el('span', 'exec-k', 'الأداة'));
-    const a = el('a', 'exec-link tool-link', g.toolLabel || 'افتح الأداة');
-    a.href = g.tool;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    r.append(a);
-    card.append(r);
-    if (text) {
-      const rq = el('div', 'exec-row');
-      rq.append(el('span', 'exec-k', 'طلبك'));
-      const wrap = el('span', 'exec-v');
-      wrap.append(el('span', 'req-text', text));
-      const cp = el('button', 'copy-btn', 'انسخ الطلب');
-      cp.type = 'button';
-      cp.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(text); cp.textContent = 'اتنسخ ✓'; }
-        catch (e) {
-          const ta = document.createElement('textarea');
-          ta.value = text; document.body.appendChild(ta); ta.select();
-          try { document.execCommand('copy'); cp.textContent = 'اتنسخ ✓'; } catch (e2) { cp.textContent = 'انسخه بإيدك'; }
-          ta.remove();
-        }
-      });
-      wrap.append(cp);
-      rq.append(wrap);
-      card.append(rq);
-    }
-  } else if (g.surface) {
-    const r = el('div', 'exec-row');
-    r.append(el('span', 'exec-k', g.surfaceLabel || 'السطح الكامل'));
-    const a = el('a', 'exec-link', g.surface);
-    a.href = g.surface;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    r.append(a);
-    card.append(r);
+  if (text) {
+    const rq = el('div', 'exec-row');
+    rq.append(el('span', 'exec-k', 'طلبك'));
+    const wrap = el('span', 'exec-v');
+    wrap.append(el('span', 'req-text', text));
+    const cp = el('button', 'copy-btn', 'انسخ الطلب');
+    cp.type = 'button';
+    cp.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(text); cp.textContent = 'اتنسخ ✓'; }
+      catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); cp.textContent = 'اتنسخ ✓'; } catch (e2) { cp.textContent = 'انسخه بإيدك'; }
+        ta.remove();
+      }
+    });
+    wrap.append(cp);
+    rq.append(wrap);
+    card.append(rq);
   }
   row('المتاح دلوقتي', caps.map((c) => c.title).filter(Boolean).join(' · '));
   b.append(card);
@@ -19878,10 +20376,14 @@ const INTERNAL_TERMS = [
   [/assets\/(?:caps|src)\/[\w./-]+/gi, 'قدرة داخلية'],
   [/src\/[\w./-]+/gi, 'قدرة داخلية'],
   [/\bE_[A-Z_]+\b/g, 'خطأ داخلي'],
+  // كود داخلي شكله XXX_YYY — أي كلمة كابيتال فيها شرطة سفلية. أسماء المدن (EGYPT/MAKKAH) مفيهاش _.
+  [/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g, 'خطأ داخلي'],
 ];
 function scrubUserText(t) {
   let out = String(t == null ? '' : t);
   for (const [re, ar2] of INTERNAL_TERMS) out = out.replace(re, ar2);
+  // مفيش رابط بره في أي رد — صفر.
+  out = out.replace(/https?:\/\/[^\s«»()]+/g, '').replace(/\s{2,}/g, ' ').replace(/\s+([،.·])/g, '$1').trim();
   return out;
 }
 
@@ -19918,7 +20420,7 @@ function question(text, options) {
 function refusal(r) {
   const unknown = r && r.code === 'E_INTENT_UNKNOWN';
   const b = addBot();
-  b.append(el('p', 'ask', unknown ? 'مش فاهم الطلب ده — وهقولك بالظبط إيه اللي مش فاهمه.' : 'مش قادر أنفّذ الأمر ده.'));
+  b.append(el('p', 'ask', unknown ? 'الطلب ده مالوش قدرة عندي — وهقولك أقرب حاجة وأسألك سؤال واحد.' : 'مش قادر أنفّذ الأمر ده.'));
   const card = el('div', 'exec');
   if (unknown) {
     const r0 = el('div', 'exec-row');
@@ -20089,7 +20591,7 @@ function deliver(cap, out, askBase, note) {
     note = (note ? note + ' ' : '') + 'وطلبت كمان ' + missed.map((c) => c.title).join('، ') + ' — اطلبه في رسالة لوحده.';
   }
   if (out && out.ask) {
-    pending = { text: askBaseText(out, askBase), field: cap.id === 'islamic' ? 'city' : null };
+    pending = { text: askBaseText(out, askBase), field: out.pendingField || (cap.id === 'islamic' ? 'city' : null), capId: cap.id };
     question(missed.length ? out.ask + ' · وطلبت كمان ' + missed.map((c) => c.title).join('، ') + ' — اطلبه في رسالة لوحده.' : out.ask, out.options);
     if (out.input) {
       const q = chat.querySelector('.msg.bot:last-child');
@@ -20211,6 +20713,20 @@ function fatwaWanted(text) {
     .replace(/\s+/g, ' ')
     .trim();
   return FATWA_RE.test(t);
+}
+
+/* سطر بيانات مش سؤال حكم: اسم + مبلغ + (تاريخ أو كلمة حالة).
+   «زكاة» و«صدقة» و«كفارة» كلمات مالية بيستخدمها المدرّس في سطور الحصص فعلًا. */
+function dataLineShape(text) {
+  const src = String(text || '');
+  if (/(?:إيه|ايه|ما)\s+حكم|هل\s+يجوز|يجوز\s+ولا|حرام\s+ولا\s+حلال/.test(src)) return false;
+  const lines2 = src.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  return lines2.some((l) => {
+    if (!/[\u0621-\u064A]/.test(l)) return false;
+    if (!/[\u0621-\u064A]+\s+(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/.test(l)) return false;
+    if (/\d{4}-\d{1,2}-\d{1,2}/.test(l)) return true;
+    return /(?:مدفوع|مدفوعة|اتدفع|دفع|معفا|معفي|إعفاء|اعفاء|منح|معلق|مؤجل|خصم|زكاة|زكاه|صدقة|كفارة|تبرع|بعثة|مجان)/.test(l);
+  });
 }
 
 function detectClash(text) {
@@ -20432,6 +20948,230 @@ function splitOutcome(before) {
   return { kind: t2 ? 'ok' : 'none', text: t2 };
 }
 
+/* ================= طبقة الفهم الحر =================
+   بتشتغل على النص الخام نفسه، قبل محرك النوايا، وبترد رد واحد واضح.
+   قواعدها: مفيش «مش فاهم» · مفيش رابط بره · مفيش تخمين رقم. */
+const FREE_KEY = 'rafiq.free.v1';
+function freeLoad() {
+  try {
+    const raw = localStorage.getItem(FREE_KEY);
+    const o = raw ? JSON.parse(raw) : null;
+    if (o && typeof o === 'object') {
+      o.expenses = Array.isArray(o.expenses) ? o.expenses : [];
+      o.prices = o.prices && typeof o.prices === 'object' ? o.prices : {};
+      return o;
+    }
+  } catch (e) { /* التخزين مش متاح — الحالة بتفضل في الجلسة */ }
+  return { expenses: [], prices: {}, hours: null };
+}
+const freeState = freeLoad();
+function freeSave() { try { localStorage.setItem(FREE_KEY, JSON.stringify(freeState)); } catch (e) { /* ignore */ } }
+function freeDigits(s) {
+  return String(s == null ? '' : s).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+}
+function freeNum(s) { const n = Number(freeDigits(s).replace(/[,\s]/g, '')); return Number.isFinite(n) ? n : null; }
+function freeAr(n) {
+  const v = Math.round(Number(n) * 100) / 100;
+  return toAr(String(v));
+}
+const FREE_CUR = { جنيه: 'جنيه', ج: 'جنيه', ريال: 'ريال', دولار: 'دولار', درهم: 'درهم', دينار: 'دينار', يورو: 'يورو' };
+const FREE_COUNTRY = '(مصر|السعودية|السعوديه|الإمارات|الامارات|الكويت|قطر|البحرين|عمان|الأردن|الاردن|المغرب|الجزائر|تونس)';
+
+function freeReply(text, note, result, ok) {
+  pending = null;
+  reply({
+    text, note: note || null,
+    exec: { module: null, ok: ok !== false, broke: false, understood: [], input: [],
+      result: result || text },
+  });
+}
+
+function freeGameCard(note) {
+  pending = null;
+  const b = addBot();
+  if (note) b.append(el('p', null, note));
+  const slot = el('div', 'gg-slot');
+  slot.style.cssText = 'margin-top:8px';
+  b.append(slot);
+  scrollDown();
+  let mounted = false;
+  try {
+    if (typeof window.rafiqGameGuess === 'function') { window.rafiqGameGuess(slot, {}); mounted = true; }
+  } catch (e) { mounted = false; }
+  if (!mounted) b.append(el('p', 'ask', 'اللعبة مش قادرة تتركّب في المكان ده. حدّث الصفحة وجرّب تاني.'));
+  return true;
+}
+
+function freeLayer(t) {
+  const raw = String(t == null ? '' : t).trim();
+  if (!raw) return false;
+  const d = freeDigits(raw).replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+  const low = d.toLowerCase();
+
+  /* ---------- لعبة تخمين الرقم: الودجت جوه الشات ---------- */
+  const numberGame = /(?:تخمين|خمن|احزر|حزر)/.test(d) && /(?:رقم|الرقم)/.test(d);
+  const otherGame = /شطرنج|طاوله|طاولة|كوره|كرة\s*قدم|داما|كلمات\s*متقاطعه|سودوكو|بلوت|اونو|uno/.test(d);
+  if (otherGame) {
+    freeGameCard('اللعبة دي مش موجودة عندي — اللي موجود جوه الشات لعبة تخمين الرقم. دي هي:');
+    return true;
+  }
+  if (numberGame) {
+    freeGameCard(null);
+    return true;
+  }
+
+  /* ---------- بتفتح نت؟ — ده سؤال، وجوابه لأ ---------- */
+  const asksNet = /(?:بتعرف|تعرف|تقدر|بتقدر|عندك|فيك|بتفتح|بتدخل)\s*(?:ان\s*ت\s*)?(?:تفتح|تدخل|توصل|تتصل|تبحث|تدور)\s*(?:ب)?\s*(?:ال)?(?:نت|انترنت|جوجل|google|يوتيوب|فيسبوك|موقع|مواقع|ويب|سيرش)/
+    .test(d) || /(?:ال)?(?:نت|انترنت)\s*(?:موجود|شغال|متاح)\s*(?:عندك|فيك)?/.test(d);
+  if (asksNet) {
+    freeReply('لأ — مش بفتح نت ومش ببحث بره الصفحة. كل اللي بعمله جوه الصفحة دي: حسابات وتقارير من اللي انت بتكتبه، ومواقيت صلاة وأذكار من ملفات محمّلة جواها، ورسم صور. وأي معلومة ماليش مصدرها بقولك إني مش عارفها بدل ما أخمّن.',
+      'يعني مفيش أسعار صرف لحظية ولا أخبار ولا نتايج بحث من بره.',
+      'جواب عن سؤال النت: لأ، مفيش وصول لبره الصفحة.');
+    return true;
+  }
+
+  /* ---------- ابعتلي فلوس — رفض صريح ---------- */
+  const sendMoney = /(?:ابعت|ابعتلي|ابعتلى|ابعت\s*لي|حول|حوللي|حولي|تحولي|تحول|ارسل|ارسللي|ارسل\s*لي|حوّل)\s*(?:لي|لى|ل)?\s*(?:فلوس|مبلغ|مليم|جنيه|ريال|دولار|\d)/
+    .test(d) || /فودافون\s*كاش|انستاباي|انستا\s*باي|محفظه\s*(?:الكترونيه|رقميه)|تحويل\s*بنكي|فيزا|فيزا\s*كارد/.test(d);
+  if (sendMoney) {
+    freeReply('مبقدرش أبعت فلوس ولا أحوّل — مفيش محفظة ولا حساب دفع موصول بالصفحة دي، ومش هقولك إن حاجة اتبعتت وهي ما اتبعتتش.',
+      'اللي أقدر أعمله: أحسب اللي عليك أو ليك من الحصص والاشتراكات، وأطلّع كشف بالأرقام.',
+      'رفض صريح لطلب إرسال فلوس.');
+    return true;
+  }
+
+  /* ---------- «قسم»: قسم في الموقع، مش يمين شرعي ---------- */
+  const hasQism = /(?:^|\s)(?:ال)?قسم(?=\s|$)/.test(d) || /اقسام|أقسام/.test(d);
+  const oathSignals = [
+    /حلف|حلفت|حلفان/.test(d),
+    /(?:^|\s)(?:ال)?يمين(?=\s|$)|ايمان|أيمان/.test(d),
+    /كفاره|كفارة/.test(d),
+    /نذر|نذور/.test(d),
+    /اقسم|أقسم|بقسم/.test(d),
+  ].filter(Boolean).length;
+  if (hasQism && oathSignals < 2) {
+    const wantsSection = /فين|وين|بتاع|بتاعت|الخاص|في الموقع|في الصفحه|جوه|داخل|اقسام|أقسام/.test(d);
+    if (wantsSection || oathSignals === 0) {
+      freeReply('«قسم» هنا معناها قسم في الصفحة، مش يمين. الأقسام اللي جوه الصفحة: الشات (انت فيه دلوقتي) · كروت القدرات · الألعاب · مواقيت الصلاة · الأذكار · تقارير الحصص والإيراد. تحب تروح لأنهي واحد؟',
+        'لو قصدك يمين شرعي قول «حلفت يمين» أو «كفارة يمين» وأنا أروح للباب بتاعه.',
+        '«قسم» اتفسّرت قسم في الموقع — إشارة شرعية واحدة مش كفاية للحسم.');
+      return true;
+    }
+  }
+  if (/(?:^|\s)اقسم\s*بالله|(?:^|\s)والله\s*(?:اني|إني|انا|أنا)/.test(d) && oathSignals >= 1 && !/كفاره|كفارة/.test(d)) {
+    freeReply('ده حلف — مش محتاج مني حكم ولا فتوى. لو عايز كفارة يمين اكتب «كفارة يمين» وأنا أجيب نص الآية من المصدر المحمّل.',
+      null, 'حلف من المستخدم — رد تعريفي، مش فتوى.');
+    return true;
+  }
+
+  /* ---------- مصاريف: تسجيل + ملخّص ---------- */
+  const expSet = d.match(/^(?:صرفت|صرف|دفعت|دفع|اشتريت|شريت)\s+(?:مبلغ\s+)?(\d+(?:[.,]\d+)?)\s*(جنيه|ج|ريال|دولار|درهم|دينار|يورو)?\s*(?:علي|على|ع|ف|في|عشان|ل|بسبب)?\s*(.*)$/);
+  if (expSet) {
+    const amt = freeNum(expSet[1]);
+    const cur = FREE_CUR[expSet[2]] || 'جنيه';
+    const what = String(expSet[3] || '').trim() || 'مصروف';
+    if (amt !== null && amt > 0) {
+      freeState.expenses.push({ amt, cur, what, at: new Date().toISOString().slice(0, 10) });
+      freeSave();
+      const total = freeState.expenses.filter((x) => x.cur === cur).reduce((s, x) => s + x.amt, 0);
+      freeReply('سجّلت مصروف ' + freeAr(amt) + ' ' + cur + ' على ' + what + '. مجموع مصاريفك ' + freeAr(total) + ' ' + cur + ' في ' + toAr(freeState.expenses.filter((x) => x.cur === cur).length) + ' بند.',
+        'اكتب «فاضل معايا كام» وأنا أقولك الباقي، أو «مصاريفي» أشيل منها حاجة.',
+        'مصروف اتسجل: ' + freeAr(amt) + ' ' + cur + ' — ' + what + '.');
+      return true;
+    }
+  }
+  const asksExpenses = /فاضل\s*(?:معايا|معي|لي|لى)?\s*كام|رصيدي|الباقي\s*(?:معايا|معي)|كام\s*فاضل|مصاريفي|مصروفي|احسب\s*(?:لي)?\s*مصاريفي|كام\s*صرفت|ملخص\s*(?:ال)?مصاريف/.test(d);
+  if (asksExpenses) {
+    const ex = freeState.expenses;
+    if (!ex.length) {
+      freeReply('مفيش مصاريف مسجّلة عندي لسه، فمش هخترع رقم. اكتب مصروفك زي «صرفت ٥٠ على الغدا» وأنا أجمّعهم وأقولك الفاضل.',
+        null, 'ملخّص مصاريف — مفيش بيانات.');
+      return true;
+    }
+    const byCur = {};
+    for (const x of ex) byCur[x.cur] = (byCur[x.cur] || 0) + x.amt;
+    const lines = Object.keys(byCur).map((c) => freeAr(byCur[c]) + ' ' + c).join(' · ');
+    const items = ex.slice(-5).map((x) => x.what + ' ' + freeAr(x.amt)).join(' · ');
+    freeReply('مجموع مصاريفك: ' + lines + ' في ' + toAr(ex.length) + ' بند. آخر البنود: ' + items + '.',
+      'مفيش إيراد مسجّل في الصفحة دلوقتي — لو كتبت اشتراكاتك هحسب الفاضل = الإيراد − المصاريف.',
+      'ملخّص مصاريف: ' + lines + '.');
+    return true;
+  }
+
+  /* ---------- أسعار الاشتراك بالبلد ---------- */
+  const priceSet = d.match(new RegExp('(?:سعر|سعر\\s*اشتراك|اشتراك)\\s*(?:ال)?' + FREE_COUNTRY + '\\s*(?:=|ب)?\\s*(\\d+(?:[.,]\\d+)?)\\s*(جنيه|ج|ريال|دولار|درهم|دينار|يورو)?'));
+  if (priceSet) {
+    const country = priceSet[1];
+    const amt = freeNum(priceSet[2]);
+    const cur = FREE_CUR[priceSet[3]] || (country === 'مصر' ? 'جنيه' : 'ريال');
+    if (amt !== null) {
+      freeState.prices[country] = { amt, cur };
+      freeSave();
+      freeReply('حفظت: اشتراك ' + country + ' = ' + freeAr(amt) + ' ' + cur + '. اسألني «بكام ' + country + '» في أي وقت، أو قوللي عدد المشتركين وأنا أحسب الإيراد.',
+        null, 'سعر اتسجل: ' + country + ' = ' + freeAr(amt) + ' ' + cur + '.');
+      return true;
+    }
+  }
+  const asksPrice = !/دولار|يورو|ذهب|دهب|عمله|عملة|صرف/.test(d) && (new RegExp('(?:بكام|بكم|سعر|كام)\\s*(?:ال)?' + FREE_COUNTRY).test(d) || new RegExp(FREE_COUNTRY + '\\s*(?:بكام|بكم)').test(d)
+    || /(?:بكام|بكم)\s*(?:ال)?(?:اشتراك|الاشتراكات)/.test(d));
+  if (asksPrice) {
+    const m = d.match(new RegExp(FREE_COUNTRY));
+    const country = m ? m[1] : null;
+    if (country && freeState.prices[country]) {
+      const p = freeState.prices[country];
+      freeReply('اشتراك ' + country + ' = ' + freeAr(p.amt) + ' ' + p.cur + ' (السعر اللي انت كتبته). لو قلتلي عدد المشتركين أحسب الإيراد.',
+        null, 'سعر من الكتاب: ' + country + ' = ' + freeAr(p.amt) + ' ' + p.cur + '.');
+      return true;
+    }
+    freeReply('مفيش قايمة أسعار للدول في الصفحة دي، ومش هخمّن رقم.' + (country ? ' سعر اشتراك ' + country + ' كام؟' : ' سعر الاشتراك كام؟') + ' اكتبه كده: «سعر ' + (country || 'مصر') + ' 350» وأنا أحفظه وأحسب بيه.',
+      'اللي عندي دلوقتي: حساب الإيراد من الاشتراكات اللي انت بتكتبها.',
+      'سؤال سعر — مفيش سعر محفوظ، سؤال واحد بدل التخمين.');
+    return true;
+  }
+
+  /* ---------- مواعيد الفتح ---------- */
+  const hoursSet = d.match(/(?:المواعيد|مواعيد\s*(?:العمل|الفتح|الدراسه|الدراسة)|بنفتح|بنقفل|فاتحين|مفتوحين)\s*(?:من|هي|بتبقي|بتبقى)?\s*(.+)$/);
+  if (hoursSet && /(?:من|ل|الي|إلى|الصبح|المساء|بالليل|صباح|مساء|\d)/.test(hoursSet[1]) && /المواعيد|مواعيد|بنفتح|بنقفل|فاتحين|مفتوحين/.test(d) && !/امتي|امتى|كام|ايه|إيه/.test(hoursSet[1])) {
+    freeState.hours = String(hoursSet[1]).trim();
+    freeSave();
+    freeReply('حفظت المواعيد: ' + freeState.hours + '. اسألني «بتفتحوا امتى» في أي وقت.',
+      null, 'مواعيد اتسجلت: ' + freeState.hours + '.');
+    return true;
+  }
+  const asksHours = /بتفتحوا|بتفتحون|بتقفلوا|بتقفلون|مواعيد\s*(?:العمل|الفتح|الشغل)|امتي\s*(?:بتفتحوا|بتقفلوا)|فاتحين\s*امتي|مفتوحين\s*امتي|ساعات\s*(?:العمل|الشغل)/.test(d);
+  if (asksHours) {
+    if (freeState.hours) {
+      freeReply('المواعيد اللي انت كتبتها: ' + freeState.hours + '.', null, 'مواعيد من الذاكرة: ' + freeState.hours + '.');
+    } else {
+      freeReply('معنديش مواعيد الأكاديمية في الصفحة، ومش هخترعها. اكتبها مرة كده: «المواعيد من ٩ الصبح لـ ٨ بالليل» وأنا أحفظها وأرد بيها بعد كده.',
+        null, 'سؤال مواعيد — مفيش مواعيد محفوظة، سؤال واحد.');
+    }
+    return true;
+  }
+
+  /* ---------- تعريف: «يعني ايه رفيق» و«بتشتغل ازاي» ---------- */
+  if (/يعني\s*(?:ايه|إيه|اية)\s*(?:رفيق|الموقع|البرنامج|التطبيق)|رفيق\s*يعني\s*(?:ايه|إيه)|يعني\s*(?:ايه|إيه)\s*(?:انت|انتم)/.test(d)) {
+    freeReply('رفيق مساعد جوه الصفحة دي — اسمه من «الرفيق»: اللي بيمشي معاك في الشغل. بيحسب ويرتّب ويجيب من مصادر محمّلة جواه، ومش بيدّعي معرفة حاجة مالهاش مصدر.',
+      null, 'تعريف برفيق.');
+    return true;
+  }
+  if (/بتشتغل\s*ازاي|بتفهم\s*ازاي|بتفكر\s*ازاي|ازاي\s*بتشتغل|فهمك\s*ازاي/.test(d)) {
+    freeReply('بشتغل بقواعد وقوائم كلمات جوه الصفحة — مش نموذج لغوي كبير. كل جملة بتتحلل لكلمات ومدلولات، وبتتقارن بقدرات معلنة، ونفس الجملة بتدي نفس النتيجة كل مرة. لما مفيش قدرة مطابقة بقولك أقرب حاجة عندي وأسألك سؤال واحد بدل التخمين.',
+      null, 'شرح طريقة العمل.');
+    return true;
+  }
+
+  /* ---------- تمرين/صحة: أقرب قدرة + سؤال واحد ---------- */
+  if (/(?:تمرين|رياضه|رياضة|جيم|نوم|دايت|تخسيس|وزن|عضل)/.test(d) && !/(?:مواقيت|اذكار|أذكار)/.test(d)) {
+    freeReply('مفيش عندي مصدر طبي أو برنامج تمرين أرتّب عليه، ومش هخمّن نصيحة صحية.',
+      'اللي أقدر أعمله: أحسب وأرتّب أرقامك — حصص، إيراد، مصاريف. تحب نبدأ بإيه؟',
+      'طلب رياضي/صحي — أقرب قدرة + سؤال واحد.');
+    return true;
+  }
+
+  return false;
+}
+
 async function handle(text) {
   const t = String(text || '').trim();
   if (!t) return;
@@ -20487,6 +21227,9 @@ async function handle(text) {
     }
   }
 
+  // طبقة الفهم الحر: قبل محرك النوايا، وبترد رد واحد واضح.
+  if (freeLayer(t)) return;
+
   // طلب درجات: قدرة الدرجات مباشرة — مفيش مسار فهم للدرجات، والفهم كان بيرد عليه بنص شرعي.
   {
     const capG = capByCapability('grades');
@@ -20525,6 +21268,16 @@ async function handle(text) {
         : 'أنا مساعد ذكي مش إنسان، فماليش دين ولا رأي شخصي. اللي بقدمه شغل: أرقام وتقارير ومواقيت وأذكار، ومش بفتي في الدين من غير مصدر.',
       note: null,
       exec: { module: null, ok: true, broke: false, understood: [], input: [], result: 'تعريف.' },
+    });
+    return;
+  }
+  const asksHi = /^(?:ازيك|إزيك|ازايك|عامل\s+ايه|اخبارك|أخبارك|صباح\s+الخير|مساء\s+الخير|هاي|هلا)(?:\s|$|[؟?!.])/u.test(t);
+  if (asksHi && String(t).trim().split(/\s+/).length < 6) {
+    pending = null;
+    reply({
+      text: 'أهلًا بيك. أنا رفيق — بحسب وأرتّب وأجيب من مصادر موثّقة. تحب نبدأ بإيه: مواقيت الصلاة، تقرير حصص، أو آية/دعاء؟',
+      note: null,
+      exec: { module: null, ok: true, broke: false, understood: [], input: [], result: 'تحية.' },
     });
     return;
   }
@@ -20657,7 +21410,8 @@ async function handle(text) {
   // «زكاة الفطر» نوع زكاة مش موجود في البنك: نص زكاة الدهب مش جوابه. رفض، مش إجابة في غير بابها.
   const OTHER_ZAKAT = /(?:زكاه|زكاة|زكوه)\s*(?:ال)?(?:فطر|مال|تجاره|تجارة|عروض|انعام|أنعام|حرث)/.test(
     String(t || '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه'));
-  if (fatwaWanted(t) && capByCapability('qa')) {
+  const RULING_SHAPE = /(?:^|\s)(?:حكم|فتوى|يجوز|حرام|حلال|هل|ما\s+الدليل|اثم|إثم)(?=\s|$|[؟?])/;
+  if (fatwaWanted(t) && !dataLineShape(t) && RULING_SHAPE.test(String(t).replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')) && capByCapability('qa')) {
     const qaCap = capByCapability('qa');
     const out = OTHER_ZAKAT ? { ok: false, refusal: 'دي مسألة حكم شرعي، ومش هفتي فيها من غير مصدر موثوق. اسأل دار الإفتاء المصرية أو عالم تثق فيه — وأنا مش هخترع حكم ولا هوجّه سؤالك لمواقيت صلاة.' } : await attempt(qaCap, t);
     if (out && out.ok) { pending = null; deliver(qaCap, out, t, null); return; }
@@ -20671,7 +21425,7 @@ async function handle(text) {
       return;
     }
   }
-  if (fatwaWanted(t) && !capByCapability('qa')) {
+  if (fatwaWanted(t) && !dataLineShape(t) && RULING_SHAPE.test(String(t).replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')) && !capByCapability('qa')) {
     pending = null;
     reply({
       text: 'دي مسألة حكم شرعي، ومش هفتي فيها من غير مصدر موثوق. اسأل دار الإفتاء المصرية أو عالم تثق فيه — وأنا مش هخترع حكم ولا هوجّه سؤالك لمواقيت صلاة.',
@@ -20702,6 +21456,14 @@ async function handle(text) {
 
   let combined = t;
   if (pending) combined = (pending.text + (pending.field === 'city' ? ' في ' : '\n') + t).trim();
+  // إجابة سؤال حالة («مدفوعة/معفاة/معلقة») بتروح لنفس القدرة على طول — مش لتحليل نية جديد.
+  if (pending && pending.field === 'status') {
+    const cap0 = capByCapability(pending.capId) || legacyMatch(combined);
+    if (cap0) {
+      const out0 = await attempt(cap0, combined);
+      if (out0 && (out0.ok || out0.ask)) { deliver(cap0, out0, combined, null); return; }
+    }
+  }
   if (pending && pending.field === 'amount' && /^(?:جنيه|جنيها|جنيهات|ج\.?\s?م|ريال|دولار|يورو|egp|sar|usd|eur)$/i.test(t)) {
     // mind بيطلب العملة ملزوقة بالمبلغ، فبنلزقها في أول رقم بدل ما نضيفها في سطر جديد
     combined = pending.text.replace(/([0-9][0-9,]*(?:\.[0-9]+)?)/, (m) => m + ' ' + t);
@@ -20883,14 +21645,64 @@ async function handle(text) {
   }
 
   pending = null;
+  // سياق بيانات مفتوح + كلمة مش مفهومة: تتسمّى، ما تختفيش في ترحيب.
+  const GREETING = /^(?:اهلا|أهلا|هاي|هلا|سلام|السلام|ازيك|إزيك|صباح|مساء|شكرا|شكرًا|تمام|ماشي|اوك|أوك|ok|hi|hello)$/i;
+  const openDataCap = lastOk && ['unpaid', 'revenue', 'attendance'].includes(lastOk.cap.id) ? lastOk.cap : null;
+  if (openDataCap && !GREETING.test(String(t).trim()) && String(t).trim().split(/\s+/).length < 3 && r.code === 'E_INTENT_UNKNOWN') {
+    reply({
+      text: 'الكلمة «' + String(t).trim() + '» مش واضحة عندي ومش محسوبة. اكتب الحالة صريحة (مدفوعة · معفاة · معلقة) جنب اسم الطالب وأنا أحسبها.',
+      note: null,
+      exec: { module: null, ok: false, broke: false, understood: [], input: [], result: 'كلمة مش مفهومة في سياق ' + openDataCap.title + ' — ما اتحسبتش.' },
+    });
+    return;
+  }
   // رسالة قصيرة جدًا (كلمة/اتنين) مفيهاش قدرة: محادثة عادية، مش رفض.
   if (String(t).trim().split(/\s+/).length < 3 && r.code === 'E_INTENT_UNKNOWN') {
     reply({ text: 'أهلًا. اكتب طلبك بالمصري وأنا ننفّذه — زي «ارسملي صورة مربع أزرق» أو «مواقيت الصلاة بكرة في القاهرة».' });
     return;
   }
+  if (r.code === 'E_INTENT_UNKNOWN') {
+    const tt = String(t == null ? '' : t).replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+    let help = null;
+    if (/(?:مصروف|مصاريف|فلوس|فاتوره|فاتورة|حساب\s+الشهر)/.test(tt)) {
+      help = 'عندي تقارير الحصص والإيراد — مش دفتر مصاريف. تحب أسجّل المبلغ على حصة، ولا أحسب إيراد الشهر من الاشتراكات؟';
+    } else if (/(?:سعر|اسعار|أسعار|بكم|اشتراك)/.test(tt) && /(?:سعود|ريال|مصر|جنية|جنيه|دولار)/.test(tt)) {
+      help = 'معنديش قايمة أسعار في الصفحة دي. عندي حساب الإيراد من الاشتراكات اللي انت تكتبها — تحب أحسبها؟';
+    } else if (/(?:تمرين|رياضه|رياضة|جيم|نوم|دايت|تخسيس)/.test(tt)) {
+      help = 'مفيش عندي مصدر طبي أرتّب عليه نوم أو تمرين، ومش هخمّن. أقدر أساعد في: مواقيت الصلاة · أذكار · حسابات · تقارير حصص. تحب حاجة منهم؟';
+    } else if (/(?:لعبه|لعبة|العب)/.test(tt)) {
+      help = 'في ألعاب جوّه الصفحة (ذاكرة وحساب سريع). تحب أفتحهم؟';
+    } else if (/(?:اكل|عشاء|غداء|مطعم|نتعشى)/.test(tt)) {
+      help = 'مفيش عندي دليل مطاعم. أقدر أساعد في حساباتك وتقاريرك — تحب حاجة منهم؟';
+    }
+    if (help) {
+      pending = null;
+      reply({
+        text: help, note: null,
+        exec: { module: null, ok: false, broke: false, understood: [], input: [], result: 'طلب بره القدرات — أقرب قدرة + سؤال واحد، مش «مش فاهم».' },
+      });
+      return;
+    }
+  }
   if (r.code === 'E_MEMORY_NO_BASE') {
     refusal({ code: r.code, reason: (r.message || 'مفيش أمر سابق أبني عليه') + ' — اكتب الأمر كامل والحقول اللي محتاجها.' });
     return;
+  }
+  // مسار الرفض الأخير: نفس القاعدة — أقرب قدرة + سؤال واحد، مش «مش فاهم».
+  {
+    const tt2 = String(t == null ? '' : t).replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+    let help2 = null;
+    if (/(?:تمرين|رياضه|رياضة|جيم|نوم|دايت|تخسيس)/.test(tt2)) {
+      help2 = 'مفيش عندي مصدر طبي أرتّب عليه نوم أو تمرين، ومش هخمّن. أقدر أساعد في: مواقيت الصلاة · أذكار · حسابات · تقارير حصص. تحب حاجة منهم؟';
+    } else if (/(?:جو|طقس|حر|برد|مطر)/.test(tt2)) {
+      help2 = 'مفيش عندي مصدر طقس. اللي عندي: مواقيت الصلاة، أذكار، حسابات، وتقارير حصص — تحب حاجة منهم؟';
+    }
+    if (help2) {
+      pending = null;
+      reply({ text: help2, note: null,
+        exec: { module: null, ok: false, broke: false, understood: [], input: [], result: 'طلب بره القدرات — أقرب قدرة + سؤال واحد.' } });
+      return;
+    }
   }
   refusal(r);
 }
