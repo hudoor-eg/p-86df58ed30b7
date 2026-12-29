@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + '93ffd609')) {
-          sessionStorage.setItem('sw-clean-' + '93ffd609', '1');
+        if (!sessionStorage.getItem('sw-clean-' + 'eef69a33')) {
+          sessionStorage.setItem('sw-clean-' + 'eef69a33', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">93ffd609</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">eef69a33</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -23507,9 +23507,18 @@ async function intentRoute(t) {
     if (capU) { await runFallback(capU, tW, tW, 'دفعة على حصة — قدرة الحصص.'); return true; }
   }
   // ── «فاضل كام» على الحصص: من السجل المحلي
+  // بس لو فيه ميزانية مسجلة، «فاضل» بتروح للميزانية الأول — والحصص بكلمة صريحة بس.
+  const hasBudget0 = (() => {
+    try {
+      const rr = window.rafiqLedger && window.rafiqLedger.remaining ? window.rafiqLedger.remaining() : null;
+      return Boolean(rr && rr.remaining !== null && rr.remaining !== undefined);
+    } catch (e) { return false; }
+  })();
+  const sessWords0 = /حصص|حص[هة]|مستحق|على\s*(?:ال)?طلبة|على\s*(?:ال)?طلاب|غير\s*مدفوع/.test(nrmT);
   if (Array.isArray(freeState.unpaidRows) && freeState.unpaidRows.length
+      && (!hasBudget0 || sessWords0)
       && !/حص[هة]\s*(?:ل|لـ)\s*[\u0621-\u064A]/.test(nrmT)
-      && /(?:فاضل|باقي|متبقي|كام\s*حص)|حصص\s*غير\s*مدفوع/.test(nrmT)) {
+      && /(?:فاضل|باقي|متبقي|مستحق|كام\s*حص)|حصص\s*غير\s*مدفوع/.test(nrmT)) {
     freeReply('التقرير جاهز: ' + sessReportText(freeState.unpaidRows) + '.',
       'من السطور اللي انت كتبتها — مفيش رقم من عندي.',
       'تقرير الحصص: ' + sessReportText(freeState.unpaidRows) + '.');
@@ -23518,7 +23527,7 @@ async function intentRoute(t) {
   // ── السجل: ميزانية / فاضل / حصص طالب — من ledger.js
   if (typeof window.rafiqLedger === 'object' && window.rafiqLedger) {
     const L = window.rafiqLedger;
-    const budM = nrmT.match(/(?:ميزانيتي|ميزانية(?:\s*الشهر|\s*اليوم)?)[^\d]{0,12}(\d+(?:[.,]\d+)?)/);
+    const budM = nrmT.match(/(?:ميزانيتي|ميزانيتنا|ميزانية(?:\s*الشهر|\s*اليوم)?)[^\d]{0,12}(\d+(?:[.,]\d+)?)/);
     if (budM) {
       const amt = freeNum(budM[1]);
       if (amt > 0) {
@@ -23782,7 +23791,9 @@ function sessLineParse(ln0, todayISO) {
   if (!m) return null;
   const words = m[1].trim().split(/\s+/).filter(Boolean);
   // أي كلمة من كلمات الفلوس/الملخصات جوّه الاسم = السطر مش سطر حصة.
-  if (words.some((w) => STOP_NAME_WORD.test(w))) return null;
+  // ومطابقة جذرية: أي صيغة ملكية («ميزانيتي» · «مصاريفي» · «رصيدي» · «فلوسي» · «حسابي») تروح للمسار المالي.
+  const MONEY_ROOT = /ميزان|مصروف|مصريف|مصاريف|رصيد|فلوس|حساب|مدفوعات|بندي|حصصي/;
+  if (words.some((w) => STOP_NAME_WORD.test(w) || MONEY_ROOT.test(w))) return null;
   const run = nameRunOf(words);
   if (!run.name) return null;
   // اسمين من غير رابط («مريم يوسف 400») = محتاج توضيح، مش اسم مركّب مخترع.
@@ -23911,6 +23922,53 @@ function preLayer(t) {
       'دعاء الكرب من حصن المسلم (hisn-35-2).');
     return true;
   }
+  // ميزانية بالسالب: رفض، مش تحويل لموجب.
+  if (/ميزانيت[يىنا]?\s+(?:سالب|سلبية|ناقص|بالسالب|-)\s*\d/.test(String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))))) {
+    freeReply('ميزانية بالسالب مرفوضة — الميزانية مبلغ متاح، مش عجز. اكتب المبلغ بالموجب وأنا أسجله.',
+      'مفيش تحويل تلقائي للسالب — الرفض صريح.',
+      'رفض: ميزانية بالسالب.');
+    return true;
+  }
+
+  // كلمة مالية + رقم: مسار مالي، مش حصص — وبتتسمّى، مش ترحيب عام.
+  {
+    const tM = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const mE = tM.match(/^(?:إجمالي|اجمالي)\s+(?:ال)?(?:مصاريف|مصروف)\s+(\d+(?:[.,]\d+)?)\s*(?:جنيه|جنية|egp)?$/);
+    if (mE) {
+      const amtE = Number(String(mE[1]).replace(/,/g, ''));
+      // إجمالي مش بند: بنسأل قبل ما نسجل.
+      let spentE = null;
+      try {
+        const rrE = window.rafiqLedger && window.rafiqLedger.report ? window.rafiqLedger.report('expense') : null;
+        spentE = rrE && rrE.total !== undefined ? rrE.total : null;
+      } catch (e) { spentE = null; }
+      freeReply('«إجمالي المصاريف ' + freeAr(amtE) + '» — ده مصروف جديد أسجله، ولا إجمالي اللي مسجل عندي' + (spentE !== null ? ' (' + freeAr(spentE) + ')' : '') + '؟',
+        'الإجمالي مش بند واحد — بسأل قبل ما أسجّل عشان ما يتعدّش مرتين.',
+        'سؤال عن «إجمالي المصاريف ' + amtE + '» — مفيش تسجيل.');
+      return true;
+    }
+    const mM = tM.match(/^(فلوسي|فلوسى|رصيدي|رصيدى|حسابي|حسابى|مصاريفي|مصاريفى|مصروفي|مصروفى|مدفوعاتي|بندي|بندى|باقي|باقى|فاضل|إجمالي|اجمالي)\s+(\d+(?:[.,]\d+)?)\s*(?:جنيه|جنية|egp)?$/);
+    if (mM) {
+      const wordM = mM[1];
+      const amtM = Number(String(mM[2]).replace(/,/g, ''));
+      const isExpenseTotal = /^(?:إجمالي|اجمالي)$/.test(wordM) && /مصاريف|مصروف/.test(tM);
+      if (isExpenseTotal) {
+        try {
+          window.rafiqLedger.record('expense', { amount: amtM, note: 'إجمالي المصاريف' });
+          const repM = window.rafiqLedger.report('expense');
+          freeReply('سجّلت مصروف ' + freeAr(amtM) + ' على إجمالي المصاريف. ' + (repM && repM.text ? repM.text + '.' : ''),
+            'الإجمالي اتسجل كمصروف — مش رقم بيتقال وبس.',
+            'مصروف من «إجمالي المصاريف»: ' + amtM + '.');
+          return true;
+        } catch (e) { /* نكمّل */ }
+      }
+      freeReply('«' + wordM + ' ' + freeAr(amtM) + '» رقم مالي، مش حصة — مش هسجله على طالب. تحب أعمله إيه: ميزانية، ولا مصروف؟',
+        'الكلمة دي بتخص الفلوس، مش الحصص — ومش هخترع لها طالب.',
+        'كلمة مالية بلا نوع: ' + wordM + ' ' + amtM + '.');
+      return true;
+    }
+  }
+
   // تصحيح مصروف: «لأ صرفت ٦٠ مش ٥٠» يستبدل، و«امسح آخر مصروف» يشيل.
   {
     const tX = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
