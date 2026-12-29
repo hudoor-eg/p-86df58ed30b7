@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + 'dcd8ab68')) {
-          sessionStorage.setItem('sw-clean-' + 'dcd8ab68', '1');
+        if (!sessionStorage.getItem('sw-clean-' + 'b930d44b')) {
+          sessionStorage.setItem('sw-clean-' + 'b930d44b', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">dcd8ab68</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">b930d44b</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -19595,6 +19595,7 @@ async function run(text) {
     basis = fmtNum(a) + ' × ' + fmtNum(b) + ' = ' + fmtNum(total);
   }
   // «١٥٪ من ٨٠٠» = ضرب (١٢٠)، مش «١٥ من ٨٠٠» = قسمة (١٫٩٪).
+  const arD = (x) => String(x).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);
   const pctOf = /(\d+(?:\.\d+)?)\s*(?:٪|%|في\s*الميه|في\s*المية|بالميه|بالمية|بالمائة)\s*(?:من)?\s*(\d+(?:\.\d+)?)/.exec(t);
   if (pctOf) {
     const p = Number(pctOf[1]);
@@ -19604,8 +19605,8 @@ async function run(text) {
       ok: true,
       module: meta.module,
       input: [['النسبة', fmtNum(p) + '٪'], ['من', fmtNum(whole)], ['الأساس', fmtNum(p) + '٪ × ' + fmtNum(whole)]],
-      summary: toAr(fmtNum(p)) + '٪ من ' + toAr(fmtNum(whole)) + ' = ' + toAr(fmtNum(value)) + '.',
-      result: toAr(fmtNum(p)) + ' ÷ ١٠٠ × ' + toAr(fmtNum(whole)) + ' = ' + toAr(fmtNum(value)) + '.',
+      summary: arD(fmtNum(p)) + '٪ من ' + arD(fmtNum(whole)) + ' = ' + arD(fmtNum(value)) + '.',
+      result: arD(fmtNum(p)) + ' ÷ ١٠٠ × ' + arD(fmtNum(whole)) + ' = ' + arD(fmtNum(value)) + '.',
     };
   }
   if (part === null) {
@@ -22644,7 +22645,7 @@ async function runIntentPart(part, raw) {
   if (capability === 'money_transfer') { intentMoneyRefusal(); return true; }
   if (capability === 'expense_log') {
     // طلب حضور/غياب/حصص مايدخلش سجل المصاريف — ولا سطر وهمي في بيانات المستخدم.
-    if (/(?:حضور|غياب|غائب|غايب|حاضر|طالب|طلاب|حلقه|حلقة|حصه|حصة|حصص|نسبه|نسبة)/.test(String(raw || ''))) {
+    if (/(?:حضور|غياب|غائب|غايب|حاضر|متأخر|بعذر)/.test(String(raw || '')) || (/(?:سجل|سجّل)/.test(String(raw || '')) && /(?:طالب|طلاب|حصه|حصة)/.test(String(raw || '')))) {
       const capA = capByCapability('attendance-report');
       if (capA) { await runFallback(capA, raw, raw, 'طلب حضور/حصص — مسار الحصص، مش المصاريف.'); return true; }
       question('الطلب ده عن الحضور/الحصص، مش عن المصاريف. ابعتلي سطر لكل طالب: (الاسم) (حاضر/غايب) والتاريخ، وأنا أحسب النسبة.', null);
@@ -22702,6 +22703,37 @@ async function intentRoute(t) {
         'حساب: ' + toAr(n1) + ' × ' + freeAr(pr) + ' = ' + freeAr(monthly) + ' شهريًا.');
       return true;
     }
+  }
+  if (/(?:كسبت|كسبان|ايراد|إيراد|دخل\s*الشهر|محصل)/.test(nrmT) && !/سعر|بكام/.test(nrmT)) {
+    const capR = capByCapability('revenue-forecast');
+    if (capR) { await runFallback(capR, t, t, 'طلب إيراد — قدرة الإيراد.'); return true; }
+  }
+  {
+    const ps = nrmT.match(/(?:كل\s*طالب|لكل\s*طالب|الطالب\s*دفع)[^\n]{0,25}?(\d+(?:[.,]\d+)?)/);
+    if (ps && /(?:الاجمالي|الإجمالي|كام|مجموع)/.test(nrmT)) {
+      const amount = freeNum(ps[1]);
+      const others = (nrmT.match(/\d+(?:[.,]\d+)?/g) || []).map(freeNum).filter((x) => x && x !== amount);
+      if (amount) {
+        if (others.length) {
+          const cnt = others[0];
+          freeReply('الحساب: ' + freeAr(cnt) + ' طالب × ' + freeAr(amount) + ' = ' + freeAr(cnt * amount) + '.',
+            'الحساب من الأرقام اللي انت كتبتها.', 'حساب إجمالي: ' + freeAr(cnt) + ' × ' + freeAr(amount) + '.');
+        } else {
+          question('كام طالب؟ اكتب العدد وأنا أضرب في ' + freeAr(amount) + '.', null);
+        }
+        return true;
+      }
+    }
+  }
+  // «نسبة الحضور في حلقة الفجر»: كلمة الحضور/الحلقة تحكم — «الفجر» مش مواقيت هنا.
+  if (/(?:حضور|غياب|حلقه|حلقة)/.test(nrmT) && !/مواقيت|وقت\s*الصلاة/.test(nrmT) && !/٪|%|في\s*المي[هة]/.test(nrmT)) {
+    const capA = capByCapability('attendance-report');
+    if (capA) { await runFallback(capA, t, t, 'طلب حضور — قدرة الحضور.'); return true; }
+  }
+  // «سلمى دفعت ٣٥٠ ومدفعتش»: اسم + مبلغ + دفع = حصة، مش مصروف.
+  if (/(?:دفعت|دفع|سددت|مدفعتش|مدفعت|دفعوا)/.test(nrmT) && /^\s*[\u0621-\u064A][\u0621-\u064A\s]{1,24}(?:دفعت|دفع|سددت)/.test(nrmT)) {
+    const capU = capByCapability('unpaid-sessions');
+    if (capU) { await runFallback(capU, t, t, 'دفعة على حصة — قدرة الحصص.'); return true; }
   }
   if (typeof window.rafiqMatchIntent !== 'function') return false;
   // «قسم بالله» / «قسم القرآن»: حلف صريح — يروح للباب الشرعي على طول، ومش قسم موقع.
@@ -22822,6 +22854,34 @@ function freeLayer(t) {
     return true;
   }
 
+  /* ---------- كسبت/إيراد الشهر: مسار الإيراد، مش أسعار المنتج ---------- */
+  if (/(?:كسبت|كسبان|ايراد|إيراد|دخل|محصل|دخلت\s*كام)/.test(d) && !/سعر|بكام/.test(d)) {
+    const capR = capByCapability('revenue-forecast');
+    if (capR) { runFallback(capR, raw, raw, 'طلب إيراد — قدرة الإيراد.'); return true; }
+    freeReply('مفيش بيانات إيراد مسجّلة عندي لسه. اكتب اشتراكاتك (اسم + مبلغ + دورة) وأنا أحسب إيراد الشهر.',
+      null, 'سؤال إيراد — مفيش بيانات.');
+    return true;
+  }
+
+  /* ---------- «كل طالب دفع ٤٠٠، الإجمالي كام» ---------- */
+  {
+    const perStudent = d.match(/(?:كل\s*طالب|لكل\s*طالب|الطالب\s*دفع)[^\n]{0,25}?(\d+(?:[.,]\d+)?)/);
+    if (perStudent && /(?:الاجمالي|الإجمالي|كام|مجموع)/.test(d)) {
+      const amount = freeNum(perStudent[1]);
+      const others = (d.match(/\d+(?:[.,]\d+)?/g) || []).map(freeNum).filter((x) => x && x !== amount);
+      if (amount) {
+        if (others.length) {
+          const cnt = others[0];
+          freeReply('الحساب: ' + freeAr(cnt) + ' طالب × ' + freeAr(amount) + ' = ' + freeAr(cnt * amount) + '.',
+            'الحساب من الأرقام اللي انت كتبتها.', 'حساب إجمالي: ' + freeAr(cnt) + ' × ' + freeAr(amount) + '.');
+        } else {
+          question('كام طالب؟ اكتب العدد وأنا أضرب في ' + freeAr(amount) + '.', null);
+        }
+        return true;
+      }
+    }
+  }
+
   /* ---------- أسئلة الدفع من حقائق المنتج ---------- */
   if (/فودافون|انستاباي|انستا\s*باي|طرق\s*الدفع|الدفع\s*ازاي|بتدفعوا\s*ازاي|فيها\s*فودافون/.test(d) && typeof window.rafiqFact === 'function') {
     let f = null;
@@ -22912,7 +22972,7 @@ function freeLayer(t) {
 
   /* ---------- مصاريف: تسجيل + ملخّص ---------- */
   const expSet = d.match(/^(?:صرفت|صرف|دفعت|دفع|اشتريت|شريت)\s+(?:مبلغ\s+)?(\d+(?:[.,]\d+)?)\s*(جنيه|ج|ريال|دولار|درهم|دينار|يورو)?\s*(?:علي|على|ع|ف|في|عشان|ل|بسبب)?\s*(.*)$/);
-  if (expSet && /(?:حضور|غياب|غائب|غايب|حاضر|طالب|طلاب|حصه|حصة|حصص|نسبه|نسبة)/.test(d)) {
+  if (expSet && /(?:حضور|غياب|غائب|غايب|حاضر|متأخر)/.test(d)) {
     const capA = capByCapability('attendance-report');
     if (capA) { runFallback(capA, raw, raw, 'طلب حضور/حصص — مسار الحصص، مش المصاريف.'); return true; }
     question('ده طلب حضور/حصص مش مصروف. ابعتلي سطر لكل طالب: (الاسم) (حاضر/غايب) والتاريخ.', null);
