@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + '137ee366')) {
-          sessionStorage.setItem('sw-clean-' + '137ee366', '1');
+        if (!sessionStorage.getItem('sw-clean-' + '62730c8f')) {
+          sessionStorage.setItem('sw-clean-' + '62730c8f', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">137ee366</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">62730c8f</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -23309,6 +23309,21 @@ async function intentRoute(t) {
         const rep = L.report('session', { name: who });
         freeReply(rep.empty ? ('مفيش حصص مسجلة لـ' + who + ' لسه — اكتب حصصه (الاسم والحالة) وأنا أعدّ.') : (who + ': ' + rep.text + '.'),
           'العدّ من السجل، مفيش رقم من عندي.', 'حصص ' + who + ': ' + (rep.text || 'مفيش بيانات'));
+        return true;
+      } catch (e) { /* نكمّل */ }
+    }
+  }
+  // ── سطر حالة طالب: «مريم حاضر» → السجل، والتقرير من السجل
+  {
+    const m0 = nrmT.match(/^\s*([\u0621-\u064A][\u0621-\u064A\s]{1,20}?)\s+(حاضر|غايب|غائب|متأخر|بعذر)\s*$/);
+    if (m0 && typeof window.rafiqLedger === 'object' && window.rafiqLedger) {
+      const nm = m0[1].trim();
+      const st = /حاضر/.test(m0[2]) ? 'حاضر' : (/بعذر|متأخر/.test(m0[2]) ? 'حاضر' : 'غائب');
+      try {
+        window.rafiqLedger.record('session', { name: nm, status: st });
+        const rep = window.rafiqLedger.report('session');
+        freeReply('سجّلت: ' + nm + ' ' + m0[2] + '. ' + (rep && rep.text ? rep.text + '.' : ''),
+          'التقرير من السجل، مفيش رقم من عندي.', 'حصة اتسجلت: ' + nm + ' ' + st + '.');
         return true;
       } catch (e) { /* نكمّل */ }
     }
