@@ -246,8 +246,8 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
       var had = rs.length > 0;
       rs.forEach(function (r) { r.unregister(); });
       if (had && navigator.serviceWorker.controller) {
-        if (!sessionStorage.getItem('sw-clean-' + 'dcd59c00')) {
-          sessionStorage.setItem('sw-clean-' + 'dcd59c00', '1');
+        if (!sessionStorage.getItem('sw-clean-' + '93ffd609')) {
+          sessionStorage.setItem('sw-clean-' + '93ffd609', '1');
           location.reload();
         }
       }
@@ -274,7 +274,7 @@ ul.greet-list{margin:8px 0 0; padding-inline-start:18px; font-size:13px; color:#
         <p>سطح المحادثة</p>
       </div>
     </div>
-    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">dcd59c00</bdi></div>
+    <div class="badge" title="الصفحة بتشتغل بالكامل جوه المتصفح">بدون سيرفر · بدون شبكة · <bdi id="buildstamp" dir="ltr">93ffd609</bdi></div>
   </header>
 
   <section class="caps" id="caps" aria-label="القدرات المفهومة">
@@ -23329,7 +23329,8 @@ async function intentRoute(t) {
   // سطر حصة مجرّد: اسم + مبلغ (+ تاريخ اختياري) → مسار الحصص، مش المصاريف.
   // الاسم المركّب باسمه الكامل، وكل سطر بيتسجل — مفيش سطر بيختفي في السكوت.
   {
-    const tW0 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const tW0 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/(\d{4})\s*[/.]\s*(\d{1,2})\s*[/.]\s*(\d{1,2})/g, '$1-$2-$3');
     const capU2 = capByCapability('unpaid-sessions');
     const parsed0 = capU2 ? sessLineRows(tW0, new Date().toISOString().slice(0, 10)) : null;
     if (parsed0 && parsed0.ask) {
@@ -23388,7 +23389,8 @@ async function intentRoute(t) {
   // «حصص غير مدفوعة» + سطور: السطور بتتضاف على السجل زي السطور الحرة بالظبط،
   // والتقرير بيحسب السجل كله — مفيش بلوك بيمسح اللي قبله.
   {
-    const tW1 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const tW1 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/(\d{4})\s*[/.]\s*(\d{1,2})\s*[/.]\s*(\d{1,2})/g, '$1-$2-$3');
     const capU4 = capByCapability('unpaid-sessions');
     if (capU4 && /^\s*(?:حصص|تقرير|كشف|غير\s*مدفوع|مستحقات|متأخرات|عايز\s*(?:تقرير|كشف))/.test(tW1)) {
       const today1 = new Date().toISOString().slice(0, 10);
@@ -23431,6 +23433,13 @@ async function intentRoute(t) {
         }
       }
       const ledger1 = Array.isArray(freeState.unpaidRows) ? freeState.unpaidRows.slice() : [];
+      const hasFut1 = ledger1.some((ln) => { const mm = String(ln).match(/(\d{4}-\d{1,2}-\d{1,2})/); return mm && mm[1] > today1; });
+      if (ledger1.length && hasFut1) {
+        freeReply('التقرير جاهز: ' + sessReportText(ledger1) + '.',
+          'الحصة اللي تاريخها لسه ما جاش بتتسجل، بس مش مستحقة على حد لحد تاريخها.',
+          'تقرير السجل مع الحصص المستقبلية: ' + sessReportText(ledger1) + '.');
+        return true;
+      }
       if (ledger1.length) {
         await runFallback(capU4, ledger1.join('\n'), t, 'التقرير من السجل كله — السطور بتتضاف عليه، ومفيش سطر بيمسح اللي قبله.');
         return true;
@@ -23741,6 +23750,24 @@ try { window.__rafiqNameRun = nameRunOf; window.__rafiqNameLink = NAME_LINK_WORD
 /* سطر حصة مجرّد: اسم + مبلغ (+ تاريخ اختياري) (+ حالة اختيارية).
    كل سطور الرسالة لازم تكون سطور حصص، وإلا المسار ده مش ليها. */
 /* تحليل سطر حصة واحد: { row } أو { ask } أو null لو السطر مش سطر حصة. */
+/* تعديل آخر مصروف في سجل ledger.js: التصحيح يستبدل، والمسح بيشيل. */
+function ledgerExpenseOp(newAmount, del) {
+  try {
+    const KEY = 'rafiq.ledger.v1';
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return null;
+    const st = JSON.parse(raw);
+    if (!st || !Array.isArray(st.expense) || !st.expense.length) return null;
+    const idx = st.expense.length - 1;
+    const before = Number(st.expense[idx].amount);
+    if (del) st.expense.splice(idx, 1);
+    else st.expense[idx].amount = newAmount;
+    localStorage.setItem(KEY, JSON.stringify(st));
+    const total = st.expense.reduce((t, e) => t + Number(e.amount || 0), 0);
+    return { before: before, after: del ? null : newAmount, total: Math.round(total * 100) / 100, count: st.expense.length };
+  } catch (e) { return null; }
+}
+
 function sessLineParse(ln0, todayISO) {
   let ln = String(ln0 == null ? '' : ln0).replace(/\s+/g, ' ').trim();
   if (!ln) return null;
@@ -23814,22 +23841,30 @@ function sessBlockRows(text, todayISO) {
 
 function sessRowsOf(r) {
   const q = String(r).trim().match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s+(\d{4}-\d{1,2}-\d{1,2})(.*)$/);
+  const dt = q ? q[3] : null;
   const nm = q ? q[1].trim() : String(r).trim().split(/\s+/)[0];
   const a1 = q ? Number(String(q[2]).replace(/,/g, '')) : Number(String((String(r).match(/(\d+(?:[.,]\d+)?)/) || ['0'])[0]).replace(/,/g, ''));
   const mp = String(r).match(/مدفوع\s*(\d+(?:[.,]\d+)?)/);
   let pd = mp ? Number(String(mp[1]).replace(/,/g, '')) : 0;
   if (!mp && /مدفوع[هة]?/.test(String(r))) pd = a1;
-  return { nm, amt: a1, paid: pd, rem: Math.max(0, a1 - pd) };
+  return { nm, amt: a1, paid: pd, rem: Math.max(0, a1 - pd), date: dt };
 }
 function sessReportText(rows) {
-  const items = rows.map(sessRowsOf).filter((i) => i.amt > 0);
-  if (!items.length) return 'مفيش حصص مسجلة.';
+  const todayF = new Date().toISOString().slice(0, 10);
+  const allF = rows.map(sessRowsOf).filter((i) => i.amt > 0);
+  if (!allF.length) return 'مفيش حصص مسجلة.';
+  // الحصة اللي تاريخها لسه ما جاش: تتسجل، بس مش مستحقة ومش في المتبقي.
+  const futF = allF.filter((i) => i.date && i.date > todayF);
+  const items = allF.filter((i) => !(i.date && i.date > todayF));
   const zero = items.filter((i) => i.paid === 0 && i.rem > 0).length;
   const part = items.filter((i) => i.paid > 0 && i.rem > 0).length;
   const totalRem = items.reduce((t, i) => t + i.rem, 0);
   const names = items.filter((i) => i.rem > 0).map((i) => i.nm + ' ' + i.rem.toFixed(2)).join(' · ');
-  return toAr(items.length) + ' حصة · غير مدفوعة ' + toAr(zero) + ' · جزئية ' + toAr(part)
+  const txtF = toAr(items.length) + ' حصة · غير مدفوعة ' + toAr(zero) + ' · جزئية ' + toAr(part)
     + ' · المتبقي ' + totalRem.toFixed(2) + ' EGP' + (names ? ' — ' + names : ' — مفيش متبقي على حد');
+  return txtF + (futF.length
+    ? ' · مستقبلية ' + toAr(futF.length) + ' (مش مستحقة — تاريخها لسه ما جاش): ' + futF.map((i) => i.nm + ' ' + i.amt.toFixed(2) + ' · ' + i.date).join(' · ')
+    : '');
 }
 function sessAppend(line) {
   const n = String(line).replace(/\s+/g, ' ').trim();
@@ -23866,6 +23901,40 @@ function freeGameCard(note) {
   return true;
 }
 
+/* طبقة بتسبق مطابق النوايا: «ادعيلي» وتصحيح المصروف — الاتنين كان المطابق بيخطفهم قبل الفهم الحر. */
+function preLayer(t) {
+  const tt = String(t || '').replace(/[\u064B-\u0652]/g, '').replace(/\s+/g, ' ').trim();
+  // «ادعيلي»: دعاء من المصدر المحمّل، مش نص من عندي.
+  if (/^(?:ادعيلي|ادعي لي|ادعيلى|دعاء لي|ادعولي|ادعولى)$/.test(String(t || '').replace(/[\u064B-\u0652]/g, '').replace(/\s+/g, ' ').trim())) {
+    freeReply('اللهم رحمتك أرجو، فلا تكلني إلى نفسي طرفة عين، وأصلح لي شأني كله، لا إله إلا أنت.',
+      'دعاء الكرب — حصن المسلم من أذكار الكتاب والسنة (سعيد بن علي بن وهف القحطاني). النص من المصدر المحمّل، مفيش نص من عندي.',
+      'دعاء الكرب من حصن المسلم (hisn-35-2).');
+    return true;
+  }
+  // تصحيح مصروف: «لأ صرفت ٦٠ مش ٥٠» يستبدل، و«امسح آخر مصروف» يشيل.
+  {
+    const tX = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const delX = /(?:امسح|احذف|شيل)\s+(?:اخر|آخر)\s+(?:مصروف|بند|حاجه|حاجة)/.test(tX);
+    const fixX = tX.match(/(?:صرفت|دفعت)\s*(\d+(?:[.,]\d+)?)\s*(?:مش|بدل)\s*(\d+(?:[.,]\d+)?)/)
+      || tX.match(/^(?:لأ|لا|لأه|تصحيح|صح)\b[^\n]{0,30}?(?:صرفت|دفعت)\s*(\d+(?:[.,]\d+)?)/);
+    if (delX || fixX) {
+      const opX = ledgerExpenseOp(fixX ? Number(String(fixX[1]).replace(/,/g, '')) : null, delX);
+      if (opX) {
+        freeReply(delX
+          ? ('مسحت آخر مصروف (' + freeAr(opX.before) + '). الإجمالي ' + freeAr(opX.total) + ' · عدد البنود ' + toAr(opX.count) + '.')
+          : ('صحّحت آخر مصروف: ' + freeAr(opX.before) + ' ← ' + freeAr(opX.after) + '. الإجمالي ' + freeAr(opX.total) + ' · عدد البنود ' + toAr(opX.count) + '.'),
+          'التصحيح بيستبدل البند، مش بيضيف واحد جديد.',
+          (delX ? 'مسح آخر مصروف: ' : 'تصحيح آخر مصروف: ') + opX.before + ' ← ' + (delX ? '—' : opX.after) + ' · الإجمالي ' + opX.total + ' · بنود ' + opX.count);
+        return true;
+      }
+      freeReply('مفيش مصروف مسجل أصلاً أصحّحه — اكتب المصروف الأول.', null, 'تصحيح بلا بند.');
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function freeLayer(t) {
   const raw = String(t == null ? '' : t).trim();
   if (!raw) return false;
@@ -23889,6 +23958,33 @@ function freeLayer(t) {
     freeReply('تمام. ابدأ الأمر اللي بعده وأنا أكمّل — من غير ما أفترض حاجة عن اللي قبله.',
       'سجل الحصص والمصاريف زي ما هو — الكلمة دي مش بتمسحه.',
       'إقفال السياق بكلمة إقفال.');
+    return true;
+  }
+
+  /* ---------- خصم على مبلغ: «خصم ٢٠٪ على ٥٠٠» مش «نسبة من» ---------- */
+  {
+    const tD0 = String(t || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const m1 = tD0.match(/خصم\s*(\d+(?:[.,]\d+)?)\s*(?:٪|%)?\s*(?:من|على|ع|ف|في)\s*(\d+(?:[.,]\d+)?)/);
+    const m2 = tD0.match(/(\d+(?:[.,]\d+)?)\s*(?:عليه|عليها|ع)?\s*خصم\s*(\d+(?:[.,]\d+)?)\s*(?:٪|%)/);
+    if (m1 || m2) {
+      const pct0 = Number(String(m1 ? m1[1] : m2[2]).replace(/,/g, ''));
+      const base0 = Number(String(m1 ? m1[2] : m2[1]).replace(/,/g, ''));
+      if (pct0 > 0 && pct0 <= 100 && base0 > 0) {
+        const cut0 = Math.round(base0 * pct0 * 100) / 10000;
+        const net0 = Math.round((base0 - cut0) * 100) / 100;
+        freeReply('خصم ' + freeAr(pct0) + '٪ على ' + freeAr(base0) + ' = ' + freeAr(cut0) + ' — المبلغ بعد الخصم ' + freeAr(net0) + '.',
+          'الخصم مش النسبة: ده مبلغ بيتشال من الأصل.',
+          'خصم ' + pct0 + '٪ على ' + base0 + ' = ' + cut0 + ' · الصافي ' + net0 + '.');
+        return true;
+      }
+    }
+  }
+
+  /* ---------- «صُحبة»: اسم قسم الطلاب في الأكاديمية ---------- */
+  if (/^(?:صحبة|صحبه|ايه صحبة|ايه صحبه|يعني ايه صحبة|يعني ايه صحبه)$/.test(String(t || '').replace(/[\u064B-\u0652]/g, '').replace(/\s+/g, ' ').trim())) {
+    freeReply('«صُحبة» هو اسم قسم الطلاب في الأكاديمية — الحصص والحضور والمدفوعات بتتسجل عليه. مفيش عندي تفاصيل تانية عن القسم في حقائق المنتج، ومش هخترعها.',
+      'الحقيقة من facts.js: اسم القسم «صُحبة». التفاصيل مش موجودة، فمفيش تخمين.',
+      'صُحبة = قسم الطلاب (من facts.js).');
     return true;
   }
 
@@ -24226,6 +24322,8 @@ async function handle(text) {
     }
   }
 
+  // حاجتين بيسبقوا مطابق النوايا: «ادعيلي» وتصحيح المصروف.
+  if (preLayer(t)) return;
   // المطابق أولًا: لو رجّع بند، اتنفّذ. مفيش مطابقة كلمات قبله.
   if (await intentRoute(t)) return;
   // طبقة الفهم الحر: قبل محرك النوايا، وبترد رد واحد واضح.
